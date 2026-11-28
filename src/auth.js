@@ -88,7 +88,7 @@ const RULES = [
   ['POST', /^\/field-values\/\w+\/rename$/, ['produtos']], // renomear vale para todos os produtos
   [null, /^\/dictionary(\/|$)/, ['produtos']], // dicionário de correções
   ['DELETE', /^\/products\/\d+$/, ['produtos']],
-  [null, /^\/(lookup|import|autofill|xml-import)(\/|$)/, ['atualizacao']],
+  [null, /^\/(lookup|import|autofill|xml-import|pmc)(\/|$)/, ['atualizacao']],
   ['GET', /^\/ai\/status$/, ['atualizacao', 'produtos']],
   [null, /^\/settings$/, ['parametros']],
   ['GET', /^\/(ncm|tax-classes)$/, ['ncm', 'produtos', 'atualizacao']], // o cadastro do produto escolhe NCM e classificação

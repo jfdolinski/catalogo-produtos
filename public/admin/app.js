@@ -491,6 +491,7 @@ function keepHistory(p) {
   if (p && state.current?.id === p.id) {
     p.requests ??= state.current.requests;
     p.merges ??= state.current.merges;
+    p.pmc ??= state.current.pmc;
   }
   return p;
 }
@@ -532,6 +533,7 @@ function fillForm(p) {
   state.current = p;
   renderPending(p);
   renderMerges(p);
+  renderPmc(p);
   renderRecordDates(p);
   $('#settings-form').classList.add('hidden');
   $('#empty').classList.add('hidden');
@@ -841,6 +843,14 @@ $('#merge-dialog').addEventListener('close', async () => {
     alert(err.message);
   }
 });
+
+// PMC por estado (vem da importação de PMC, na Atualização); só leitura
+function renderPmc(p) {
+  const list = p?.pmc || [];
+  const money = (v) => (v === null || v === undefined ? '' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+  $('#pmc-block').classList.toggle('hidden', !list.length);
+  $('#pmc-list').innerHTML = list.map((r) => `<tr><td>${esc(r.uf)}</td><td class="num">${money(r.factory_price)}</td><td class="num">${money(r.pmc)}</td><td class="small muted">${fmtDate(r.updated_at)}</td></tr>`).join('');
+}
 
 function renderMerges(p) {
   const list = p?.merges || [];

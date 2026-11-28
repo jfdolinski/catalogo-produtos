@@ -1,0 +1,124 @@
+// Importação de PMC (preço máximo ao consumidor) e preço de fábrica por estado.
+// Arquivo com código de barras, descrição, preço de fábrica, PMC e UF; grava um PMC por produto e estado.
+// Prévia (não grava) e aplicação; produto não encontrado não é criado.
+import { db, mapSeries } from './db.js';
+import { HttpError, tx } from './business.js';
+import { readGrid } from './importer.js';
+import { parseSheet, productFinder, SCI } from './tax-import.js';
+import { UFS } from './tax.js';
+
+const MAX_ROWS = 50000;
+const clean = (s, max = 300) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+const COLS = {
+  barcode: ['codigo_barras', 'codigo_de_barras', 'cod_barras', 'barras', 'ean', 'ean13', 'gtin', 'barcode', 'codigo_barra'],
+  description: ['descricao', 'descricao_produto', 'produto', 'nome', 'apresentacao'],
+  factory_price: ['preco_fabrica', 'preco_de_fabrica', 'preco_fab', 'pf', 'valor_fabrica'],
+  pmc: ['pmc', 'preco_maximo', 'preco_maximo_consumidor', 'preco_maximo_ao_consumidor', 'preco_consumidor'],
+  uf: ['uf', 'estado', 'sigla_uf', 'uf_destino'],
+};
+
+// "12,34", "1.234,56", "R$ 12,34" ou número do Excel ("12.34"); vazio = null
+export function parsePrice(raw, label) {
+  const s = clean(raw).replace(/^R\$\s*/i, '').replace(/\s/g, '');
+  if (!s) return null;
+  let v = s;
+  if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.'); // formato brasileiro
+  else if (/^\d{1,3}(\.\d{3}){2,}$/.test(v)) v = v.replace(/\./g, ''); // 1.234.567 sem centavos
+  if (!/^\d+(\.\d+)?$/.test(v)) throw new HttpError(400, `${label} inválido (${raw})`);
+  return Math.round(Number(v) * 100) / 100;
+}
+
+const num = (v) => (v === null || v === undefined ? null : Number(v));
+
+async function planPmc(rows) {
+  const find = productFinder();
+  const product = db.prepare('SELECT id, name FROM products WHERE id = ?');
+  const current = db.prepare('SELECT pmc, factory_price FROM product_pmc WHERE product_id = ? AND uf = ?');
+  const seen = new Map();
+  return mapSeries(rows, async (row) => {
+    const barcode = clean(row.barcode);
+    const item = { line: row.line, ref: barcode, description: clean(row.description, 300), uf: clean(row.uf).toUpperCase(),
+      pmc: null, factory_price: null, old_pmc: null, id: null, name: '', action: 'create', warning: '' };
+    try {
+      if (!barcode) throw new HttpError(400, 'sem código de barras');
+      if (SCI.test(barcode)) throw new HttpError(400, `Código de barras em notação científica (${barcode}): o Excel perdeu os dígitos; formate a coluna como texto e exporte de novo`);
+      if (!item.uf) throw new HttpError(400, 'sem UF');
+      if (!UFS.includes(item.uf)) throw new HttpError(400, `UF inválida (${row.uf})`);
+      item.pmc = parsePrice(row.pmc, 'PMC');
+      item.factory_price = parsePrice(row.factory_price, 'Preço de fábrica');
+      if (item.pmc === null) return { ...item, action: 'skip', error: 'sem PMC' };
+      if (item.pmc <= 0) return { ...item, action: 'skip', error: 'PMC zerado' };
+      if (item.factory_price !== null && item.factory_price > item.pmc) item.warning = 'Preço de fábrica maior que o PMC';
+
+      const id = await find(barcode, '');
+      if (!id) return { ...item, action: 'not_found', error: 'produto não encontrado' };
+      item.id = id;
+      item.name = (await product.get(id)).name;
+
+      // O mesmo produto e estado duas vezes (ex.: dois códigos do mesmo produto): só aceita se os valores baterem
+      const key = `${id}|${item.uf}`;
+      const values = `${item.pmc}|${item.factory_price}`;
+      if (seen.has(key)) {
+        const prev = seen.get(key);
+        if (prev.values !== values) throw new HttpError(400, `Outro PMC para o mesmo produto e UF (linha ${prev.line})`);
+        return { ...item, action: 'unchanged', warning: `Mesmo produto e UF da linha ${prev.line}` };
+      }
+      seen.set(key, { values, line: row.line });
+
+      const old = await current.get(id, item.uf);
+      if (old) {
+        item.old_pmc = num(old.pmc);
+        const samePf = item.factory_price === null || item.factory_price === num(old.factory_price);
+        item.action = item.pmc === item.old_pmc && samePf ? 'unchanged' : 'update';
+      }
+      return item;
+    } catch (e) {
+      if (!(e instanceof HttpError)) throw e;
+      return { ...item, action: 'error', error: e.message };
+    }
+  });
+}
+
+const countPlan = (plan) => {
+  const out = { total: plan.length, create: 0, update: 0, unchanged: 0, skip: 0, not_found: 0, error: 0 };
+  for (const p of plan) out[p.action]++;
+  return out;
+};
+
+// PMC do produto em cada estado, para a tela do produto
+export async function productPmc(productId) {
+  return (await db.prepare('SELECT uf, pmc, factory_price, updated_at FROM product_pmc WHERE product_id = ? ORDER BY uf').all(Number(productId)))
+    .map((r) => ({ uf: r.uf, pmc: num(r.pmc), factory_price: num(r.factory_price), updated_at: r.updated_at }));
+}
+
+export function mountPmcImport(admin, sheetUpload) {
+  admin.post('/pmc/import/preview', sheetUpload.single('file'), async (req, res) => {
+    if (!req.file) throw new HttpError(400, 'Envie o arquivo no campo "file"');
+    let s;
+    try {
+      s = parseSheet((await readGrid(req.file.buffer, req.file.originalname)).grid, COLS,
+        (m) => m.barcode !== undefined && m.pmc !== undefined && m.uf !== undefined,
+        'O cabeçalho precisa ter as colunas "Barras" (ou EAN), "PMC" e "UF"; "Descrição" e "Preço Fábrica" são opcionais');
+    } catch (e) { throw new HttpError(400, e.message); }
+    const plan = await planPmc(s.rows);
+    res.json({ file: req.file.originalname, columns: s.columns, rows: s.rows, summary: countPlan(plan), plan });
+  });
+
+  admin.post('/pmc/import/apply', async (req, res) => {
+    const rows = req.body.rows;
+    if (!Array.isArray(rows) || !rows.length) throw new HttpError(400, 'Nenhuma linha para importar');
+    if (rows.length > MAX_ROWS) throw new HttpError(400, `Máximo de ${MAX_ROWS} linhas por importação`);
+    const plan = await planPmc(rows);
+    await tx(async () => {
+      for (const p of plan) {
+        if (p.action !== 'create' && p.action !== 'update') continue;
+        await db.prepare(`INSERT INTO product_pmc (product_id, uf, pmc, factory_price) VALUES (?, ?, ?, ?)
+          ON CONFLICT(product_id, uf) DO UPDATE SET pmc = excluded.pmc,
+            factory_price = COALESCE(excluded.factory_price, product_pmc.factory_price), updated_at = datetime('now')`)
+          .run(p.id, p.uf, p.pmc, p.factory_price);
+      }
+    });
+    res.json({ summary: countPlan(plan) });
+  });
+}

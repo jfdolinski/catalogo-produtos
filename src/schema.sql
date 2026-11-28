@@ -462,3 +462,14 @@ CREATE TABLE IF NOT EXISTS name_rules (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_name_rules_find ON name_rules (field, lower(find));
 -- Regra só para palavra inteira: o trecho não casa dentro de outra palavra ("Gen" não muda "Sustagen")
 ALTER TABLE name_rules ADD COLUMN IF NOT EXISTS whole_word integer NOT NULL DEFAULT 0;
+
+-- PMC (preço máximo ao consumidor) e preço de fábrica: um valor por produto e estado.
+-- A importação substitui o valor do estado; preço de fábrica vazio no arquivo mantém o atual.
+CREATE TABLE IF NOT EXISTS product_pmc (
+  product_id    integer NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  uf            text NOT NULL,
+  pmc           numeric(12,2) NOT NULL,
+  factory_price numeric(12,2),
+  updated_at    text NOT NULL DEFAULT sqlite_datetime('now'),
+  PRIMARY KEY (product_id, uf)
+);

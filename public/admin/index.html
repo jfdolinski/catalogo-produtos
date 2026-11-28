@@ -627,6 +627,7 @@
       <div class="upd-tabs">
         <button type="button" data-tab="queue" class="active">Fila de atualização</button>
         <button type="button" data-tab="import">Importar planilha</button>
+        <button type="button" data-tab="pmc">Importar PMC</button>
         <button type="button" data-tab="xml">Importar XML</button>
         <button type="button" data-tab="auto">Busca automática</button>
       </div>
@@ -747,6 +748,40 @@
           <p id="imp-more" class="muted small"></p>
         </div>
         <div id="imp-result" class="panel hidden"></div>
+      </div>
+
+      <!-- Importar PMC por estado -->
+      <div class="upd-pane hidden" data-pane="pmc">
+        <div class="panel">
+          <p>Envie um arquivo <strong>CSV</strong> ou <strong>Excel (.xlsx)</strong> com uma linha por produto e estado, com as colunas
+            <code>barras</code>, <code>descricao</code>, <code>preco_fabrica</code>, <code>pmc</code> e <code>uf</code>.
+            Fica <strong>um PMC por estado</strong> em cada produto: a nova importação substitui o do mesmo estado.
+            O produto é localizado pelo código de barras; a descrição só aparece na prévia para conferência.
+            Produto não encontrado não é criado. <a href="#" id="pmc-model">Baixar modelo (CSV)</a></p>
+          <div id="pmc-drop" class="dropzone">
+            Arraste o arquivo CSV ou Excel (.xlsx) aqui ou <label class="link">escolha o arquivo<input id="pmc-file" type="file" accept=".csv,.xlsx,.txt" hidden></label>
+          </div>
+          <p id="pmc-msg" class="msg"></p>
+        </div>
+        <div id="pmc-preview" class="panel hidden">
+          <div class="imp-head">
+            <div>
+              <h2 id="pmc-title"></h2>
+              <div id="pmc-summary" class="imp-summary"></div>
+            </div>
+            <div class="actions">
+              <select id="pmc-filter"></select>
+              <button type="button" id="pmc-problems">Baixar linhas com problema</button>
+              <button type="button" id="pmc-cancel">Cancelar</button>
+              <button type="button" id="pmc-apply" class="primary">Gravar PMC</button>
+            </div>
+          </div>
+          <div class="imp-table-wrap"><table class="dash-table imp-table">
+            <thead><tr><th>Linha</th><th>Ação</th><th>Código</th><th>Descrição do arquivo</th><th>Produto no catálogo</th><th>UF</th><th class="num">Preço fábrica</th><th class="num">PMC</th><th class="num">PMC anterior</th><th>Observação</th></tr></thead>
+            <tbody id="pmc-rows"></tbody>
+          </table></div>
+          <p id="pmc-more" class="muted small"></p>
+        </div>
       </div>
 
       <!-- Importar XML de NFC-e -->
@@ -1144,6 +1179,10 @@
               <label class="span2">Observações<textarea name="med_notes" rows="2"></textarea><small class="fd" data-field="med_notes"></small></label>
             </div>
           </div>
+          <section class="block hidden" id="pmc-block">
+            <h3>PMC por estado</h3>
+            <table class="dash-table"><thead><tr><th>UF</th><th class="num">Preço fábrica</th><th class="num">PMC</th><th>Atualizado em</th></tr></thead><tbody id="pmc-list"></tbody></table>
+          </section>
         </div>
 
         <!-- Links e histórico -->
@@ -1410,6 +1449,7 @@
   <script src="ncm.js"></script>
   <script src="ncm-import.js"></script>
   <script src="xml-import.js"></script>
+  <script src="pmc-import.js"></script>
   <script src="names.js"></script>
   <script src="values.js"></script>
   <script src="dictionary.js"></script>

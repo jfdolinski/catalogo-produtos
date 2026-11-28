@@ -29,7 +29,7 @@ const LINK_COLS = {
 };
 
 // Procura o cabeçalho nas primeiras linhas (listas costumam ter título antes): a linha precisa ter as colunas "required"
-function parseSheet(grid, cols, isHeader, errorText) {
+export function parseSheet(grid, cols, isHeader, errorText) {
   for (let i = 0; i < Math.min(grid.length, 30); i++) {
     const keys = grid[i].map(norm);
     const map = {};
@@ -55,7 +55,7 @@ function parseSheet(grid, cols, isHeader, errorText) {
   throw new Error(errorText);
 }
 
-const SCI = /^\d+([.,]\d+)?e\+?\d+$/i; // Excel mostra EAN como 7,89E+12 e o valor exato se perde
+export const SCI = /^\d+([.,]\d+)?e\+?\d+$/i; // Excel mostra EAN como 7,89E+12 e o valor exato se perde
 const sciError = (label, v) => new HttpError(400, `${label} em notação científica (${v}): o Excel perdeu os dígitos; formate a coluna como texto e exporte de novo`);
 
 // Excel tira o zero à esquerda de colunas numéricas
@@ -121,7 +121,7 @@ async function planNcm(rows, { updateExisting = true } = {}) {
 // ---- Vínculo com os produtos ----------------------------------------------------
 
 // Localiza o produto pelo código de barras (tolerando zeros à esquerda perdidos) ou pelo SKU
-function productFinder() {
+export function productFinder() {
   const q = db.prepare('SELECT product_id FROM barcodes WHERE code = ?');
   const bySku = db.prepare('SELECT id FROM products WHERE sku = ?');
   return async (barcode, sku) => {

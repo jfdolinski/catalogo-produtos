@@ -174,6 +174,22 @@ try {
   const pe = (await (await fetch(`${base}/api/v1/barcodes/${E}`)).json());
   ok('vínculo gravado', pe.ncm === '33049910' && pe.tax_class?.name === 'Lista positiva', [pe.ncm, pe.tax_class]);
 
+  // ---- PMC por estado
+  const pmcCsv = `Barras;Descrição;Preço Fábrica;PMC;UF\n${E};Prod;10,50;14,52;PR\n${E};Prod;R$ 10,62;14,68;sp\n${E};Prod;;15,00;XX\n7890000000000;Nada;1;2;PR\n${E};Prod;1;;RJ\n`;
+  const mpv = await upload('/api/admin/pmc/import/preview', [['file', 'pmc.csv', pmcCsv]]);
+  const ms = mpv.b.summary ?? {};
+  ok('prévia de PMC', mpv.s === 200 && ms.create === 2 && ms.error === 1 && ms.not_found === 1 && ms.skip === 1, mpv.b.summary ?? mpv.b);
+  ok('grava PMC', (await api('POST', '/api/admin/pmc/import/apply', { rows: mpv.b.rows })).s === 200);
+  const pid = (await api('GET', `/api/admin/barcodes/${E}`)).b?.id ?? pe.id;
+  let pmcs = (await api('GET', `/api/admin/products/${pid}`)).b.pmc;
+  ok('um PMC por UF', pmcs?.length === 2 && pmcs[0].uf === 'PR' && pmcs[0].pmc === 14.52 && pmcs[1].uf === 'SP' && pmcs[1].factory_price === 10.62, pmcs);
+  const mpv2 = await upload('/api/admin/pmc/import/preview', [['file', 'pmc.csv', `barras;pmc;uf\n${E};16,10;PR\n${E};14,68;SP\n`]]);
+  ok('reimportação atualiza só o que mudou', mpv2.b.summary?.update === 1 && mpv2.b.summary?.unchanged === 1 && mpv2.b.plan[0].old_pmc === 14.52, mpv2.b.summary);
+  await api('POST', '/api/admin/pmc/import/apply', { rows: mpv2.b.rows });
+  pmcs = (await api('GET', `/api/admin/products/${pid}`)).b.pmc;
+  ok('substitui o PMC do estado e mantém o preço de fábrica', pmcs.length === 2 && pmcs[0].pmc === 16.1 && pmcs[0].factory_price === 10.5, pmcs);
+  ok('PMC exige cabeçalho', (await upload('/api/admin/pmc/import/preview', [['file', 'x.csv', 'barras;preco\n1;2\n']])).s === 400);
+
   // ---- Prazos na fronteira (data local de São Paulo; prazo de dados em 90 dias, definido acima; imagens sem prazo)
   await api('PUT', '/api/admin/settings', { prazo_imagens_dias: 0 });
   const mk = async (name, ts) => (await sql(`INSERT INTO products (name, created_at, updated_at, data_updated_at) VALUES ($1, $2, $2, $2) RETURNING id`, name, ts))[0].id;
