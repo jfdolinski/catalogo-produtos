@@ -91,9 +91,9 @@ const RULES = [
   [null, /^\/(lookup|import|autofill|xml-import|pmc)(\/|$)/, ['atualizacao']],
   ['GET', /^\/ai\/status$/, ['atualizacao', 'produtos']],
   [null, /^\/settings$/, ['parametros']],
-  ['GET', /^\/(ncm|tax-classes)$/, ['ncm', 'produtos', 'atualizacao']], // o cadastro do produto escolhe NCM e classificação
-  [null, /^\/tax\/resolve$/, ['ncm', 'produtos', 'atualizacao']],
-  [null, /^\/(ncm|tax-classes)(\/|$)/, ['ncm']],
+  ['GET', /^\/(ncm|tax-classes|nbs)$/, ['ncm', 'produtos', 'atualizacao']], // o cadastro do produto escolhe NCM/NBS e classificação
+  [null, /^\/(tax|nbs)\/resolve$/, ['ncm', 'produtos', 'atualizacao']],
+  [null, /^\/(ncm|tax-classes|nbs)(\/|$)/, ['ncm']],
   ['GET', /^\/dcb$/, ['dcb', 'produtos', 'atualizacao']], // o cadastro do produto escolhe os princípios ativos
   [null, /^\/dcb(\/|$)/, ['dcb']],
   ['GET', /^\/plans$/, ['empresas', 'cobranca']],

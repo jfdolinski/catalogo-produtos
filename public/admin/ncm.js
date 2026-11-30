@@ -267,6 +267,7 @@ window.syncTaxOverride = () => {
 
 window.renderTaxPreview = async () => {
   const seq = ++taxSeq;
+  if (form.elements.tax_type.value === 'service') return renderServicePreview(seq);
   const overrides = Object.fromEntries(OVERRIDES.map((k) => [k, form.elements[k].value.trim()]));
   const ncm = form.elements.ncm.value.trim();
   let r;
@@ -326,3 +327,61 @@ async function fillNcmOptions(input) {
 for (const el of [form.elements.ncm, $('#bulk-form').elements.ncm]) {
   el.addEventListener('input', () => { clearTimeout(ncmOptTimer); ncmOptTimer = setTimeout(() => fillNcmOptions(el), 200); });
 }
+
+// =================================================================== Produto do tipo Serviço: NBS e município (código IBGE)
+const SERVICE_TAX_LABELS = [['item_lc116', 'Item da LC 116'], ['iss_rate', 'ISS', '%'],
+  ...TAX_LABELS.filter(([k]) => ['cst_pis', 'pis_rate', 'cst_cofins', 'cofins_rate'].includes(k) || REFORM_KEYS.includes(k))];
+try { $('#p-tax-ibge').value = localStorage.getItem('taxIbge') || ''; } catch { /* sem armazenamento */ }
+
+// Mostra os campos do tipo escolhido; os valores do outro tipo continuam guardados
+window.syncTaxType = () => {
+  const service = form.elements.tax_type.value === 'service';
+  form.querySelector('.prod-pane[data-pane="tax"]').classList.toggle('is-service', service);
+  if (service) $('#p-tax-states').classList.add('hidden');
+};
+
+async function renderServicePreview(seq) {
+  const overrides = Object.fromEntries(OVERRIDES.map((k) => [k, form.elements[k].value.trim()]));
+  const nbs = form.elements.nbs.value.trim();
+  const ibge = $('#p-tax-ibge').value.trim();
+  let r;
+  try {
+    r = await api('POST', '/api/admin/nbs/resolve', { nbs, tax_class_id: form.elements.tax_class_id.value || null, ibge, overrides });
+  } catch (err) {
+    if (seq === taxSeq) $('#p-tax-result').innerHTML = `<p class="msg error">${esc(err.message)}</p>`;
+    return;
+  }
+  if (seq !== taxSeq) return;
+  $('#p-nbs-desc').textContent = r.nbs?.description || '';
+  const warn = !nbs ? 'Serviço sem NBS: escolha uma NBS para receber a tributação.'
+    : !r.nbs?.registered ? `A NBS ${nbs} não está cadastrada: cadastre-a na tela NCM e NBS, aba NBS.`
+    : !r.nbs.active ? 'Esta NBS está inativa.'
+    : !ibge ? 'Informe o código IBGE do município para ver a alíquota dele; sem município, valem a NBS e a regra de todos os municípios.' : '';
+  const where = r.municipality ? `<p class="muted small">Município ${esc(r.municipality.name || r.municipality.code)} (${esc(r.municipality.uf)})</p>` : '';
+  const rows = SERVICE_TAX_LABELS.filter(([k]) => r.values[k] !== undefined);
+  $('#p-tax-result').innerHTML = (warn ? `<p class="tax-warn">${esc(warn)}</p>` : '') + where
+    + (rows.length ? `<table class="dash-table tax-result"><thead><tr><th>Campo</th><th>Valor</th><th>Vem de</th></tr></thead><tbody>
+        ${rows.map(([k, label, unit]) => `<tr><td>${label}</td><td><strong>${unit ? pct(r.values[k]) : esc(r.values[k])}</strong></td><td>${esc(r.sources[k])}</td></tr>`).join('')}
+      </tbody></table>` : (r.nbs?.registered ? '<p class="muted small">Nenhum valor configurado para esta NBS neste município.</p>' : ''))
+    + (r.notes.length ? `<p class="muted small">${r.notes.map(esc).join(' · ')}</p>` : '');
+}
+
+form.elements.tax_type.addEventListener('change', () => { syncTaxType(); renderTaxPreview(); });
+form.elements.nbs.addEventListener('input', queueTaxPreview);
+$('#p-tax-ibge').addEventListener('input', () => {
+  try { localStorage.setItem('taxIbge', $('#p-tax-ibge').value.trim()); } catch { /* preferência não essencial */ }
+  queueTaxPreview();
+});
+
+// Sugestões de NBS: código e descrição
+let nbsOptTimer = null;
+form.elements.nbs.addEventListener('input', () => {
+  clearTimeout(nbsOptTimer);
+  nbsOptTimer = setTimeout(async () => {
+    const q = form.elements.nbs.value.trim();
+    if (q.length < 2) return;
+    let d;
+    try { d = await api('GET', `/api/admin/nbs?q=${encodeURIComponent(q)}&active=1&limit=20`); } catch { return; }
+    $('#nbs-options').innerHTML = d.items.map((n) => `<option value="${n.code}">${esc(n.description)}</option>`).join('');
+  }, 200);
+});

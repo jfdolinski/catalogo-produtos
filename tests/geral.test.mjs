@@ -188,7 +188,35 @@ try {
   await api('POST', '/api/admin/pmc/import/apply', { rows: mpv2.b.rows });
   pmcs = (await api('GET', `/api/admin/products/${pid}`)).b.pmc;
   ok('substitui o PMC do estado e mantém o preço de fábrica', pmcs.length === 2 && pmcs[0].pmc === 16.1 && pmcs[0].factory_price === 10.5, pmcs);
-  ok('PMC exige cabeçalho', (await upload('/api/admin/pmc/import/preview', [['file', 'x.csv', 'barras;preco\n1;2\n']])).s === 400);
+  // ---- NBS (serviços) e alíquotas por município
+  const nbsCsv = 'NBS;Descrição;Item LC 116;ISS;cClassTrib\n1.01;Seção de construção;;;\n1.0101.11.00;Serviços de construção de edificações;7.02;3;000001\n1.1403.10.00;Serviços de aplicação de vacinas;4.03;2,5;\n1.0101.11.00;Repetida;;;\n';
+  const nbpv = await upload('/api/admin/nbs/import/nbs/preview', [['file', 'nbs.csv', nbsCsv]]);
+  ok('prévia da lista de NBS', nbpv.s === 200 && nbpv.b.summary.create === 2 && nbpv.b.summary.skip === 1 && nbpv.b.summary.error === 1, nbpv.b.summary ?? nbpv.b);
+  ok('importa NBS', (await api('POST', '/api/admin/nbs/import/nbs/apply', { rows: nbpv.b.rows })).s === 200);
+  const nbsList = (await api('GET', '/api/admin/nbs?q=vacina')).b;
+  ok('busca NBS', nbsList.total === 1 && nbsList.items[0].code === '114031000' && nbsList.items[0].item_lc116 === '04.03' && nbsList.items[0].iss_rate === '2.5', nbsList.items);
+  const munCsv = 'nbs;codigo_ibge;municipio;iss;ibs_municipal\n114031000;4106902;Curitiba;2;0,5\n114031000;3550308;São Paulo;5;\n114031000;9999999;Errado;1;\n999999999;4106902;Curitiba;1;\n';
+  const rpv = await upload('/api/admin/nbs/import/rules/preview', [['file', 'm.csv', munCsv]]);
+  ok('prévia das alíquotas por município', rpv.s === 200 && rpv.b.summary.create === 2 && rpv.b.summary.error === 2 && rpv.b.plan[0].uf === 'PR', rpv.b.summary ?? rpv.b);
+  await api('POST', '/api/admin/nbs/import/rules/apply', { rows: rpv.b.rows });
+  const vac = nbsList.items[0];
+  ok('alíquota geral por município', (await api('POST', `/api/admin/nbs/${vac.id}/rules`, { ibges: [''], iss_rate: '3' })).s === 201);
+  ok('município inválido recusado', (await api('POST', `/api/admin/nbs/${vac.id}/rules`, { ibges: ['123'], iss_rate: '3' })).s === 400);
+  const svc = await api('POST', '/api/admin/products', { name: 'Aplicação de vacina', tax_type: 'service', nbs: '1.1403.10.00', cst_pis: '01' });
+  ok('cria serviço com NBS', svc.s === 201 && svc.b.tax_type === 'service' && svc.b.nbs === '114031000', svc.b);
+  ok('tipo inválido recusado', (await api('POST', '/api/admin/products', { name: 'X', tax_type: 'outro' })).s === 400);
+  const tCwb = await (await fetch(`${base}/api/v1/products/${svc.b.id}/tax?municipio=4106902`)).json();
+  ok('serviço usa a alíquota do município', tCwb.type === 'service' && tCwb.values.iss_rate === '2' && tCwb.values.ibs_mun_rate === '0.5'
+    && tCwb.values.item_lc116 === '04.03' && tCwb.values.cst_pis === '01' && tCwb.municipality?.uf === 'PR' && tCwb.municipality?.name === 'Curitiba', tCwb);
+  const tOutro = await (await fetch(`${base}/api/v1/products/${svc.b.id}/tax?municipio=3304557`)).json();
+  ok('outro município usa a regra geral', tOutro.values.iss_rate === '3' && tOutro.sources.iss_rate === 'Regra de todos os municípios', tOutro);
+  const tProd = await (await fetch(`${base}/api/v1/barcodes/${E}/tax?uf=PR`)).json();
+  ok('produto continua no NCM', tProd.type === 'product' && tProd.ncm?.code === '33049910' && !tProd.nbs, tProd);
+  ok('NBS em uso não exclui', (await api('DELETE', `/api/admin/nbs/${vac.id}`)).s === 409);
+  const rsv = (await api('POST', '/api/admin/nbs/resolve', { nbs: '114031000', ibge: '3550308' })).b;
+  ok('prévia do serviço no formulário', rsv.values?.iss_rate === '5' && rsv.municipality?.uf === 'SP', rsv);
+
+  ok('PMC exige cabeçalho',(await upload('/api/admin/pmc/import/preview', [['file', 'x.csv', 'barras;preco\n1;2\n']])).s === 400);
 
   // ---- Prazos na fronteira (data local de São Paulo; prazo de dados em 90 dias, definido acima; imagens sem prazo)
   await api('PUT', '/api/admin/settings', { prazo_imagens_dias: 0 });
@@ -221,8 +249,8 @@ try {
   const errs = st.logs().split('\n').filter((l) => /error|erro/i.test(l) && !/Token de/.test(l));
   ok('sem erro no servidor', !errs.length, errs.slice(0, 5).join(' | '));
   const rows = await sql('SELECT COUNT(*)::int AS n FROM products');
-  // Restam a Dipirona (com o Paracetamol mesclado) e o cadastro automático; o da planilha foi excluído
-  ok('consulta direta no banco de teste', rows[0].n === 2, rows[0].n);
+  // Restam a Dipirona (com o Paracetamol mesclado), o cadastro automático e o serviço; o da planilha foi excluído
+  ok('consulta direta no banco de teste', rows[0].n === 3, rows[0].n);
 } catch (e) {
   ok('execução', false, e.stack);
 } finally {

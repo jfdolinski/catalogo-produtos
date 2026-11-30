@@ -64,7 +64,7 @@
           <a href="#/valores" data-view="valores" data-perm="produtos">Marcas e departamentos</a>
           <a href="#/dicionario" data-view="dicionario" data-perm="produtos">Dicionário</a>
           <a href="#/atualizar" data-view="atualizar" data-perm="atualizacao">Atualização</a>
-          <a href="#/ncm" data-view="ncm" data-perm="ncm">NCM</a>
+          <a href="#/ncm" data-view="ncm" data-perm="ncm">NCM e NBS</a>
           <a href="#/dcb" data-view="dcb" data-perm="dcb">DCB</a>
           <a href="#/empresas" data-view="empresas" data-perm="empresas">Empresas</a>
           <a href="#/cobranca" data-view="cobranca" data-perm="cobranca">Cobrança</a>
@@ -319,12 +319,13 @@
     <section id="ncm" class="page hidden">
       <div class="dash-head">
         <div>
-          <h1>NCM e regras tributárias</h1>
-          <div class="muted small">Configure a tributação no NCM e nas regras por estado e classificação; o produto herda ao receber o NCM.</div>
+          <h1>NCM, NBS e regras tributárias</h1>
+          <div class="muted small">Configure a tributação no NCM e nas regras por estado e classificação; o produto herda ao receber o NCM. Serviços usam a NBS e as alíquotas por município.</div>
         </div>
       </div>
       <div class="ncm-tabs">
         <button type="button" data-ntab="ncm" class="active">NCM</button>
+        <button type="button" data-ntab="nbs">NBS (serviços)</button>
         <button type="button" data-ntab="classes">Classificações tributárias</button>
         <button type="button" data-ntab="import">Importar planilha</button>
       </div>
@@ -336,6 +337,8 @@
               <select id="ti-kind">
                 <option value="ncm">Cadastro de NCM</option>
                 <option value="link">Vínculo dos produtos (NCM, classificação e origem)</option>
+                <option value="nbs">Cadastro de NBS (serviços)</option>
+                <option value="nbs-rules">Alíquotas da NBS por município</option>
               </select>
             </label>
           </div>
@@ -343,6 +346,15 @@
             <p class="small">Colunas: <code>ncm</code> e <code>descricao</code> (obrigatória nos novos); opcionais <code>cest</code>, <code>cst_ipi</code>, <code>ipi</code>, <code>cst_pis</code>, <code>pis</code>,
               <code>cst_cofins</code>, <code>cofins</code> e <code>observacoes</code>. Linhas de capítulo ou posição, comuns nas tabelas oficiais, são ignoradas.
               As regras por estado continuam sendo feitas na aba NCM. <a href="#" id="ti-model-ncm">Baixar modelo (CSV)</a></p>
+          </div>
+          <div data-ti="nbs" class="hidden">
+            <p class="small">Colunas: <code>nbs</code> e <code>descricao</code> (obrigatória nas novas); opcionais <code>item_lc116</code>, <code>iss</code>, <code>cst_pis</code>, <code>pis</code>,
+              <code>cst_cofins</code>, <code>cofins</code>, <code>cst_ibs_cbs</code>, <code>cclasstrib</code> e <code>observacoes</code>. A NBS tem 9 dígitos (1.0101.11.00);
+              linhas de seção e grupo da tabela oficial são ignoradas. <a href="#" id="ti-model-nbs">Baixar modelo (CSV)</a></p>
+          </div>
+          <div data-ti="nbs-rules" class="hidden">
+            <p class="small">Colunas: <code>nbs</code>, <code>codigo_ibge</code> (7 dígitos do município) e ao menos uma alíquota: <code>iss</code>, <code>ibs_municipal</code>, <code>reducao_ibs_municipal</code>;
+              opcional <code>municipio</code> (nome). A NBS precisa estar cadastrada; a alíquota do município substitui a anterior. <a href="#" id="ti-model-nbs-rules">Baixar modelo (CSV)</a></p>
           </div>
           <div data-ti="link" class="hidden">
             <p class="small">Colunas: <code>codigo_barras</code> (ou <code>sku</code>) e ao menos uma destas: <code>ncm</code>, <code>classificacao</code> (nome ou código) e <code>origem</code> (0 a 8).
@@ -439,6 +451,67 @@
               </table></div>
               <p class="muted small">Quando há mais de uma regra para o produto, cada campo vem da mais específica que o preenche:
                 todos os estados → todos os estados com a classificação → estado → estado com a classificação. Campo vazio herda do nível anterior.</p>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <div data-npane="nbs" class="hidden">
+        <div class="co-layout">
+          <div class="panel co-list-panel">
+            <div class="co-filters">
+              <input id="nbs-q" type="search" placeholder="Buscar por código ou descrição">
+              <button type="button" id="nbs-new" class="primary">+ Nova</button>
+            </div>
+            <p id="nbs-count" class="muted small"></p>
+            <ul id="nbs-list" class="co-list"></ul>
+            <div id="nbs-more" class="list-more hidden"><button type="button" id="nbs-more-btn">Carregar mais</button></div>
+          </div>
+          <div class="panel co-editor">
+            <div id="nbs-empty" class="empty">Selecione uma NBS ou cadastre uma nova. Para trazer a lista inteira, use a aba Importar planilha.</div>
+            <form id="nbs-form" class="hidden" autocomplete="off">
+              <div class="editor-head">
+                <div>
+                  <h2 id="nbs-title">Nova NBS</h2>
+                  <div id="nbs-meta" class="muted small"></div>
+                </div>
+                <div class="actions">
+                  <button type="button" id="nbs-delete" class="danger">Excluir</button>
+                  <button class="primary">Salvar</button>
+                </div>
+              </div>
+              <p id="nbs-msg" class="msg"></p>
+              <div class="grid">
+                <label>NBS *<input name="code" inputmode="numeric" placeholder="9 dígitos, ex.: 1.0101.11.00"></label>
+                <label>Item da LC 116<input name="item_lc116" placeholder="ex.: 17.01"></label>
+                <label class="span2">Descrição *<input name="description"></label>
+                <label>ISS padrão (%)<input name="iss_rate" inputmode="decimal"></label>
+              </div>
+              <h3 class="ncm-sub">Tributos federais padrão</h3>
+              <div class="grid">
+                <label>CST do PIS<input name="cst_pis"></label>
+                <label>PIS (%)<input name="pis_rate" inputmode="decimal"></label>
+                <label>CST da COFINS<input name="cst_cofins"></label>
+                <label>COFINS (%)<input name="cofins_rate" inputmode="decimal"></label>
+              </div>
+              <h3 class="ncm-sub">Reforma tributária</h3>
+              <div class="grid" data-reform-fields></div>
+              <div class="grid" style="margin-top:12px">
+                <label class="span2">Observações<textarea name="notes" rows="2"></textarea></label>
+                <label class="check"><input type="checkbox" name="active" checked> Ativa (aparece como opção nos serviços)</label>
+              </div>
+            </form>
+
+            <section id="nbs-rules-block" class="block hidden">
+              <div class="tax-head">
+                <h3>Alíquotas por município</h3>
+                <button type="button" id="nbs-rule-new">+ Nova alíquota</button>
+              </div>
+              <div class="imp-table-wrap"><table class="dash-table rules-table">
+                <thead><tr><th>Município</th><th>Código IBGE</th><th>UF</th><th class="num">ISS</th><th class="num">IBS municipal</th><th class="num">Red. IBS mun.</th><th></th></tr></thead>
+                <tbody id="nbs-rule-rows"></tbody>
+              </table></div>
+              <p class="muted small">Cada campo vem da mais específica que o preenche: NBS → todos os municípios → município. Campo vazio herda do nível anterior.</p>
             </section>
           </div>
         </div>
@@ -1085,9 +1158,11 @@
         <!-- Tributação -->
         <div class="prod-pane" data-pane="tax">
           <div class="grid">
-            <label>NCM<input name="ncm" inputmode="numeric" placeholder="digite o código ou a descrição" list="ncm-options" autocomplete="off"><small id="p-ncm-desc" class="muted small"></small><small class="fd" data-field="ncm"></small></label>
+            <label>Tipo<select name="tax_type"><option value="product">Produto</option><option value="service">Serviço</option></select><small class="fd" data-field="tax_type"></small></label>
+            <label class="tax-service">NBS<input name="nbs" inputmode="numeric" placeholder="digite o código ou a descrição" list="nbs-options" autocomplete="off"><small id="p-nbs-desc" class="muted small"></small><small class="fd" data-field="nbs"></small></label>
+            <label class="tax-product">NCM<input name="ncm" inputmode="numeric" placeholder="digite o código ou a descrição" list="ncm-options" autocomplete="off"><small id="p-ncm-desc" class="muted small"></small><small class="fd" data-field="ncm"></small></label>
             <label>Classificação tributária<select name="tax_class_id" class="tax-class-select"></select><small class="fd" data-field="tax_class_id"></small></label>
-            <label class="span2">Origem da mercadoria
+            <label class="span2 tax-product">Origem da mercadoria
               <select name="tax_origin">
                 <option value="">—</option>
                 <option value="0">0 - Nacional</option>
@@ -1102,27 +1177,29 @@
               </select><small class="fd" data-field="tax_origin"></small></label>
           </div>
           <datalist id="ncm-options"></datalist>
+          <datalist id="nbs-options"></datalist>
 
           <section class="block">
             <div class="tax-head">
               <h3>Tributação que vale para este produto</h3>
-              <label>Estado <select id="p-tax-uf"></select></label>
+              <label class="tax-product">Estado <select id="p-tax-uf"></select></label>
+              <label class="tax-service">Município (código IBGE) <input id="p-tax-ibge" inputmode="numeric" placeholder="7 dígitos" size="10"></label>
             </div>
             <div id="p-tax-result"></div>
           </section>
 
           <details id="p-tax-override" class="block tax-override">
             <summary>Exceção só deste produto <span id="p-override-count" class="muted small"></span></summary>
-            <p class="muted small">Campo preenchido aqui vale em todos os estados e substitui o NCM e as regras. Deixe vazio para usar as regras do NCM.</p>
-            <div class="grid">
+            <p class="muted small">Campo preenchido aqui vale em todos os estados (ou municípios) e substitui o NCM ou a NBS e as regras. Deixe vazio para usar as regras.</p>
+            <div class="grid tax-product">
               <label>CEST<input name="cest" inputmode="numeric" placeholder="7 dígitos"><small class="fd" data-field="cest"></small></label>
               <label>CFOP<input name="cfop" inputmode="numeric" placeholder="4 dígitos"><small class="fd" data-field="cfop"></small></label>
             </div>
             <table class="tax-table">
               <thead><tr><th>Imposto</th><th>CST / CSOSN</th><th>Alíquota (%)</th></tr></thead>
               <tbody>
-                <tr><td>ICMS</td><td><input name="cst_icms" aria-label="CST do ICMS"></td><td><input name="icms_rate" inputmode="decimal" aria-label="Alíquota de ICMS"></td></tr>
-                <tr><td>IPI</td><td><input name="cst_ipi" aria-label="CST do IPI"></td><td><input name="ipi_rate" inputmode="decimal" aria-label="Alíquota de IPI"></td></tr>
+                <tr class="tax-product"><td>ICMS</td><td><input name="cst_icms" aria-label="CST do ICMS"></td><td><input name="icms_rate" inputmode="decimal" aria-label="Alíquota de ICMS"></td></tr>
+                <tr class="tax-product"><td>IPI</td><td><input name="cst_ipi" aria-label="CST do IPI"></td><td><input name="ipi_rate" inputmode="decimal" aria-label="Alíquota de IPI"></td></tr>
                 <tr><td>PIS</td><td><input name="cst_pis" aria-label="CST do PIS"></td><td><input name="pis_rate" inputmode="decimal" aria-label="Alíquota de PIS"></td></tr>
                 <tr><td>COFINS</td><td><input name="cst_cofins" aria-label="CST da COFINS"></td><td><input name="cofins_rate" inputmode="decimal" aria-label="Alíquota de COFINS"></td></tr>
               </tbody>
@@ -1291,6 +1368,32 @@
     </form>
   </dialog>
 
+  <dialog id="nbs-rule-dialog" class="merge-dialog">
+    <form method="dialog" id="nbs-rule-form" autocomplete="off">
+      <h2 id="nbs-rule-title">Nova alíquota por município</h2>
+      <div id="nbs-rule-where">
+        <label class="check"><input type="checkbox" id="nbs-rule-all"> <strong>Todos os municípios</strong> (regra geral)</label>
+        <div class="grid">
+          <label>Código IBGE do município<input name="ibge" inputmode="numeric" placeholder="7 dígitos, ex.: 4106902"><small class="muted">Vários códigos: separe por vírgula</small></label>
+          <label>Município<input name="municipality" placeholder="ex.: Curitiba"></label>
+        </div>
+      </div>
+      <p id="nbs-rule-fixed" class="hidden"></p>
+      <div class="grid">
+        <label>ISS (%)<input name="iss_rate" inputmode="decimal"></label>
+        <label>IBS municipal (%)<input name="ibs_mun_rate" inputmode="decimal"></label>
+        <label>Redução do IBS municipal (%)<input name="ibs_mun_reduction" inputmode="decimal"></label>
+        <label class="span2">Observações<textarea name="notes" rows="2"></textarea></label>
+      </div>
+      <p id="nbs-rule-msg" class="msg"></p>
+      <div class="merge-actions">
+        <button type="button" id="nbs-rule-delete" class="danger hidden">Excluir</button>
+        <button value="cancel" formnovalidate>Cancelar</button>
+        <button value="ok" class="primary">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="class-dialog" class="merge-dialog">
     <form method="dialog" id="class-form" autocomplete="off">
       <h2 id="class-title">Nova classificação</h2>
@@ -1447,6 +1550,7 @@
   <script src="business.js"></script>
   <script src="dcb.js"></script>
   <script src="ncm.js"></script>
+  <script src="nbs.js"></script>
   <script src="ncm-import.js"></script>
   <script src="xml-import.js"></script>
   <script src="pmc-import.js"></script>

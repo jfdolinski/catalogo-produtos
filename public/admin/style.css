@@ -566,3 +566,7 @@ code.wrap { word-break: break-all; }
 .dict-form { grid-template-columns: 160px minmax(0, 1fr) minmax(0, 1fr) auto auto; }
 .dict-form .dict-word { display: flex; gap: 6px; align-items: center; white-space: nowrap; padding-bottom: 8px; }
 @media (max-width: 800px) { .dict-form { grid-template-columns: 1fr; } }
+
+/* Aba Tributação: Produto usa NCM, origem e ICMS/IPI; Serviço usa NBS e município */
+.prod-pane.is-service .tax-product { display: none; }
+.prod-pane:not(.is-service) .tax-service { display: none; }

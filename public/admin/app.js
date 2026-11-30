@@ -498,7 +498,7 @@ function keepHistory(p) {
 
 // Campos de texto das abas (nome, dados gerais, tributação e medicamento)
 const PRODUCT_TEXT_FIELDS = ['name', 'sku', 'brand', 'category', 'unit', 'description', 'manufacturer', 'gross_weight', 'net_weight', 'height', 'width', 'depth', 'pack_qty',
-  'ncm', 'cest', 'cfop', 'tax_origin', 'cst_icms', 'icms_rate', 'cst_ipi', 'ipi_rate', 'cst_pis', 'pis_rate', 'cst_cofins', 'cofins_rate', 'tax_notes', ...REFORM_KEYS,
+  'tax_type', 'nbs', 'ncm', 'cest', 'cfop', 'tax_origin', 'cst_icms', 'icms_rate', 'cst_ipi', 'ipi_rate', 'cst_pis', 'pis_rate', 'cst_cofins', 'cofins_rate', 'tax_notes', ...REFORM_KEYS,
   'anvisa_registry', 'med_type', 'med_stripe', 'med_controlled', 'med_form', 'med_presentation', 'med_therapeutic_class', 'med_notes'];
 
 // Abas do cadastro: a escolhida continua aberta ao passar para o próximo produto
@@ -544,6 +544,8 @@ function fillForm(p) {
   form.elements.active.checked = p ? p.active : true;
   form.elements.is_medicine.checked = !!p?.is_medicine;
   form.elements.tax_class_id.value = p?.tax_class_id ?? '';
+  form.elements.tax_type.value = p?.tax_type || 'product'; // novo produto começa como Produto
+  window.syncTaxType?.();
   window.syncTaxOverride?.();
   window.setActives?.(p?.actives || []);
   $('#barcode-rows').innerHTML = '';

@@ -13,6 +13,7 @@ import { mountTax, productTax, checkUf, cleanNcmCode, checkTaxClass, fiscalValue
 import { mountTaxImport } from './tax-import.js';
 import { mountNfceImport } from './nfce-import.js';
 import { mountPmcImport, productPmc } from './pmc-import.js';
+import { mountNbs, productServiceTax, checkIbge, cleanNbsCode } from './nbs.js';
 import { mountCatalog } from './catalog-cache.js';
 import { cleanBody, cleanField, cleanLine, cleanProductField } from './text.js';
 import { textCleanupSummary } from './text-cleanup.js';
@@ -65,7 +66,7 @@ function review(since, days) {
 
 // Campos das abas Dados gerais, Tributação e Medicamento (texto; números ficam com ponto decimal)
 const EXTRA_FIELDS = ['manufacturer', 'gross_weight', 'net_weight', 'height', 'width', 'depth', 'pack_qty',
-  'ncm', 'cest', 'cfop', 'tax_origin', 'cst_icms', 'icms_rate', 'cst_ipi', 'ipi_rate', 'cst_pis', 'pis_rate', 'cst_cofins', 'cofins_rate', 'tax_notes', ...REFORM_FIELDS,
+  'tax_type', 'nbs', 'ncm', 'cest', 'cfop', 'tax_origin', 'cst_icms', 'icms_rate', 'cst_ipi', 'ipi_rate', 'cst_pis', 'pis_rate', 'cst_cofins', 'cofins_rate', 'tax_notes', ...REFORM_FIELDS,
   'anvisa_registry', 'med_type', 'med_stripe', 'med_controlled', 'med_form', 'med_presentation', 'med_therapeutic_class', 'med_notes'];
 
 // Carrega códigos e imagens de vários produtos de uma vez (em blocos de 500, para a consulta não ficar enorme)
@@ -281,6 +282,11 @@ function checkExtraFields(out) {
   }
   for (const f of REFORM_FIELDS) if (out[f]) out[f] = fiscalValue(f, out[f]);
   if (out.tax_origin && !/^[0-8]$/.test(out.tax_origin)) throw new HttpError(400, 'Origem da mercadoria: use um código de 0 a 8');
+  if ('tax_type' in out) {
+    out.tax_type ||= 'product';
+    if (!['product', 'service'].includes(out.tax_type)) throw new HttpError(400, 'Tipo: use "product" (produto) ou "service" (serviço)');
+  }
+  if (out.nbs) out.nbs = cleanNbsCode(out.nbs);
   if (out.anvisa_registry) {
     out.anvisa_registry = out.anvisa_registry.replace(/\D/g, '');
     if (out.anvisa_registry.length < 9 || out.anvisa_registry.length > 13) throw new HttpError(400, 'Registro no Ministério da Saúde: informe de 9 a 13 dígitos');
@@ -523,17 +529,22 @@ pub.get('/api/v1/barcodes/:code', async (req, res) => {
   res.json(await getProduct(productId, baseUrl(req)));
 });
 
+// Serviço (tipo service) usa a NBS e ?municipio= (código IBGE); produto usa o NCM e ?uf=
+const publicTax = async (p, q) => (p.tax_type === 'service'
+  ? { product_id: p.id, ...(await productServiceTax(p, checkIbge(q.municipio ?? q.ibge))) }
+  : { product_id: p.id, type: 'product', ...(await productTax(p, checkUf(q.uf))) });
+
 // Tributação que vale para o produto: ?uf=SP (sem uf, só as regras gerais). Não cadastra código desconhecido.
 pub.get('/api/v1/products/:id/tax', async (req, res) => {
   const p = await db.prepare('SELECT * FROM products WHERE id = ? AND active = 1').get(Number(req.params.id));
   if (!p) throw new HttpError(404, 'Produto não encontrado');
-  res.json({ product_id: p.id, ...(await productTax(p, checkUf(req.query.uf))) });
+  res.json(await publicTax(p, req.query));
 });
 
 pub.get('/api/v1/barcodes/:code/tax', async (req, res) => {
   const p = await db.prepare('SELECT p.* FROM products p JOIN barcodes b ON b.product_id = p.id WHERE b.code = ? AND p.active = 1').get(req.params.code.trim());
   if (!p) throw new HttpError(404, 'Código de barras não encontrado');
-  res.json({ product_id: p.id, ...(await productTax(p, checkUf(req.query.uf))) });
+  res.json(await publicTax(p, req.query));
 });
 
 pub.get('/api/v1/categories', async (_req, res) => {
@@ -1572,6 +1583,7 @@ const MAX_IMPORT_ROWS = 20000;
 mountDcb(admin, sheetUpload);
 mountTaxImport(admin, sheetUpload, { applyFields });
 mountPmcImport(admin, sheetUpload);
+mountNbs(admin, sheetUpload);
 mountNfceImport(admin, { applyFields, autoRegister, findBarcode, insertBarcode, AUTO_NAME });
 
 admin.post('/import/preview', sheetUpload.single('file'), async (req, res, next) => {
