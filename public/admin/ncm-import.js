@@ -1,8 +1,8 @@
 // Tela NCM, aba "Importar planilha": cadastro de NCM e vínculo dos produtos, sempre com prévia antes de gravar.
 // Usa $, api, esc, fmtN, setMsg e as funções de ncm.js (loadNcm, loadTaxClasses, renderClasses).
 const ti = { kind: 'ncm', rows: null, plan: null, summary: null };
-const TI_LABELS = { create: 'Novo', update: 'Atualizar', unchanged: 'Sem mudança', skip: 'Ignorado', not_found: 'Produto não encontrado', error: 'Erro' };
-const TI_CHIP = { create: 'create', update: 'update', unchanged: '', skip: 'skip', not_found: 'skip', error: 'error' };
+const TI_LABELS = { create: 'Novo', update: 'Atualizar', unchanged: 'Sem mudança', merged: 'Juntada (mesma NBS)', skip: 'Ignorado', not_found: 'Produto não encontrado', error: 'Erro' };
+const TI_CHIP = { create: 'create', update: 'update', unchanged: '', merged: '', skip: 'skip', not_found: 'skip', error: 'error' };
 const TI_PROBLEMS = ['error', 'not_found', 'skip'];
 // Rota de cada tipo de importação (prévia e aplicação)
 const TI_PATH = { ncm: '/api/admin/ncm/import', link: '/api/admin/ncm/link', nbs: '/api/admin/nbs/import/nbs', 'nbs-rules': '/api/admin/nbs/import/rules' };
@@ -118,6 +118,7 @@ $('#ti-apply').addEventListener('click', async () => {
       'nbs-rules': [`${fmtN(S.create)} alíquota(s) nova(s)`, `${fmtN(S.update)} atualizada(s)`],
     }[ti.kind];
     parts.push(`${fmtN(S.unchanged)} sem mudança`);
+    if (S.merged) parts.push(`${fmtN(S.merged)} linha(s) juntada(s) na mesma NBS`);
     if (S.not_found) parts.push(`${fmtN(S.not_found)} produto(s) não encontrado(s)`);
     if (S.skip) parts.push(`${fmtN(S.skip)} ignorada(s)`);
     if (S.error) parts.push(`${fmtN(S.error)} com erro`);

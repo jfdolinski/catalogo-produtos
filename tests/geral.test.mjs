@@ -191,7 +191,7 @@ try {
   // ---- NBS (serviços) e alíquotas por município
   const nbsCsv = 'NBS;Descrição;Item LC 116;ISS;cClassTrib\n1.01;Seção de construção;;;\n1.0101.11.00;Serviços de construção de edificações;7.02;3;000001\n1.1403.10.00;Serviços de aplicação de vacinas;4.03;2,5;\n1.0101.11.00;Repetida;;;\n';
   const nbpv = await upload('/api/admin/nbs/import/nbs/preview', [['file', 'nbs.csv', nbsCsv]]);
-  ok('prévia da lista de NBS', nbpv.s === 200 && nbpv.b.summary.create === 2 && nbpv.b.summary.skip === 1 && nbpv.b.summary.error === 1, nbpv.b.summary ?? nbpv.b);
+  ok('prévia da lista de NBS', nbpv.s === 200 && nbpv.b.summary.create === 2 && nbpv.b.summary.skip === 1 && nbpv.b.summary.merged === 1 && nbpv.b.summary.error === 0, nbpv.b.summary ?? nbpv.b);
   ok('importa NBS', (await api('POST', '/api/admin/nbs/import/nbs/apply', { rows: nbpv.b.rows })).s === 200);
   const nbsList = (await api('GET', '/api/admin/nbs?q=vacina')).b;
   ok('busca NBS', nbsList.total === 1 && nbsList.items[0].code === '114031000' && nbsList.items[0].item_lc116 === '04.03' && nbsList.items[0].iss_rate === '2.5', nbsList.items);

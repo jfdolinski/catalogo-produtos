@@ -42,13 +42,14 @@ function rate(label, raw) {
   return v;
 }
 
-// Item da lista de serviços da LC 116 (ex.: 17.01); "1701" vira "17.01"
+// Item da lista de serviços da LC 116 (ex.: 17.01), com o desdobramento nacional opcional (ex.: 99.02.01);
+// "1701" vira "17.01"
 function itemLc116(raw) {
   const v = clean(raw, 20);
   if (!v) return '';
-  const m = v.match(/^(\d{1,2})[.,]?(\d{2})$/);
-  if (!m) throw new HttpError(400, `Item da LC 116 inválido (${v}): use o formato 17.01`);
-  return `${m[1].padStart(2, '0')}.${m[2]}`;
+  const m = v.match(/^(\d{1,2})[.,]?(\d{2})(?:[.,]?(\d{2}))?$/);
+  if (!m) throw new HttpError(400, `Item da LC 116 inválido (${v}): use o formato 17.01 (ou 17.01.01 com o desdobramento)`);
+  return `${m[1].padStart(2, '0')}.${m[2]}${m[3] ? `.${m[3]}` : ''}`;
 }
 
 function nbsField(f, raw) {
@@ -164,23 +165,52 @@ const RULE_IMPORT_COLS = {
 const IMPORT_FIELDS = NBS_FIELDS.filter((f) => IMPORT_COLS[f]);
 
 const countPlan = (plan) => {
-  const out = { total: plan.length, create: 0, update: 0, unchanged: 0, skip: 0, error: 0 };
+  const out = { total: plan.length, create: 0, update: 0, unchanged: 0, skip: 0, error: 0, merged: 0 };
   for (const p of plan) out[p.action]++;
   return out;
 };
 
+// A tabela oficial de correlação (Anexo VIII da NFS-e) tem uma linha por item da LC 116 x NBS x cClassTrib:
+// a mesma NBS aparece várias vezes. As linhas são juntadas numa NBS só; campo com valores diferentes fica vazio
+// e as opções vão para as observações.
+const MERGE_FIELDS = { item_lc116: 'Itens da LC 116', c_class_trib: 'cClassTrib' };
+function mergeRepeated(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const code = clean(row.code).replace(/\D/g, '');
+    if (code.length !== 9) continue;
+    if (!groups.has(code)) groups.set(code, []);
+    groups.get(code).push(row);
+  }
+  const merged = new Map(); // linha da primeira ocorrência -> { row, others: [linhas], warning }
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    const row = { ...list[0] };
+    const notes = [];
+    for (const [f, label] of Object.entries(MERGE_FIELDS)) {
+      const values = [...new Set(list.map((r) => clean(r[f])).filter(Boolean))];
+      if (values.length > 1) { row[f] = ''; notes.push(`${label}: ${values.join(', ')}`); }
+    }
+    if (notes.length && !clean(row.notes)) row.notes = `Tabela oficial — ${notes.join(' · ')}`;
+    merged.set(list[0].line, { row, others: list.slice(1).map((r) => r.line), warning: notes.length ? `Vários valores: ${notes.join(' · ')}` : '' });
+    for (const r of list.slice(1)) merged.set(r.line, { duplicateOf: list[0].line });
+  }
+  return merged;
+}
+
 async function planNbs(rows, { updateExisting = true } = {}) {
   const byCode = db.prepare('SELECT * FROM nbs WHERE code = ?');
-  const seen = new Map();
-  return mapSeries(rows, async (row) => {
+  const merged = mergeRepeated(rows);
+  return mapSeries(rows, async (original) => {
+    const m = merged.get(original.line);
+    const row = m?.row ?? original;
     const raw = clean(row.code);
-    const item = { line: row.line, code: raw, description: clean(row.description, 500), action: 'create', id: null, data: {} };
+    const item = { line: row.line, code: raw, description: clean(row.description, 500), action: 'create', id: null, data: {}, warning: m?.warning ?? '' };
     // A tabela oficial traz seções e grupos (ex.: 1.01, 1.0101) antes dos códigos completos
     if (raw.replace(/\D/g, '').length < 9) return { ...item, action: 'skip', error: raw ? 'não é uma NBS de 9 dígitos (seção ou grupo)' : 'sem código' };
+    if (m?.duplicateOf) return { ...item, code: raw.replace(/\D/g, ''), action: 'merged', warning: `Juntada com a linha ${m.duplicateOf} (mesma NBS)` };
     try {
       item.code = cleanNbsCode(raw);
-      if (seen.has(item.code)) throw new HttpError(400, `NBS repetida no arquivo (linha ${seen.get(item.code)})`);
-      seen.set(item.code, row.line);
       for (const f of IMPORT_FIELDS) {
         const v = nbsField(f, row[f]);
         if (v) item.data[f] = v;
