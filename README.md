@@ -427,7 +427,8 @@ CNAE, porte e contatos.
   preenchida à mão; o botão "Abrir Sintegra" leva ao site oficial. Com um token da API comercial do CNPJá
   (em Parâmetros), a IE vem automaticamente (consulta ao Sintegra/CCC).
 
-**Consumo:** cada empresa recebe uma **chave de acesso** (`cat_...`), que é mostrada uma única vez. Os sistemas do cliente
+**Consumo:** cada empresa pode ter **várias chaves de acesso** (`cat_...`), uma por sistema. Cada chave é mostrada uma única vez,
+tem nome, total de consultas e último uso, e pode ser revogada sem afetar as outras. O consumo de todas soma na empresa. Os sistemas do cliente
 enviam a chave em `?chave=` ou no header `X-Api-Key`, por exemplo:
 `GET /api/v1/barcodes/7891234567895?chave=cat_...` ou `<img src="/img/7891234567895?chave=cat_...">`.
 - Toda chamada a `/api/v1/...` e `/img/...` com chave conta 1 consulta para a empresa, por dia.

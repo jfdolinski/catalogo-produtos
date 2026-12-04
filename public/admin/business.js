@@ -102,34 +102,53 @@ async function openCompany(id) {
   renderCompanyList();
 }
 
-function renderCompanyKey(c, fullKey) {
-  const base = location.origin;
-  const example = `${base}/api/v1/barcodes/7891234567895?chave=${fullKey || 'SUA_CHAVE'}`;
+function renderCompanyKey(c, fullKey, keyName) {
+  const keys = c.api_keys || [];
+  const example = `${location.origin}/api/v1/barcodes/7891234567895?chave=${fullKey || 'SUA_CHAVE'}`;
   $('#co-key').innerHTML = `
-    <h4>Chave de acesso à API</h4>
-    ${fullKey ? `<div class="key-new"><strong>Copie e entregue ao cliente agora: a chave não será mostrada de novo.</strong>
-        <div class="key-box"><code id="co-key-full">${esc(fullKey)}</code> <button type="button" id="co-key-copy">Copiar</button></div></div>`
-      : c.has_api_key ? `<p class="small">Chave configurada: <code>${esc(c.api_key_prefix)}…</code></p>`
-      : '<p class="small muted">Sem chave. As consultas desta empresa só são contadas (e cobradas) quando ela usa a chave.</p>'}
-    <div class="actions">
-      <button type="button" id="co-key-gen">${c.has_api_key ? 'Gerar nova chave (a atual deixa de valer)' : 'Gerar chave'}</button>
-      ${c.has_api_key ? '<button type="button" id="co-key-revoke" class="danger">Revogar</button>' : ''}
-    </div>
+    <h4>Chaves de acesso à API</h4>
+    <p class="muted small">Crie uma chave para cada sistema. Revogar uma não afeta as outras. O consumo de todas soma na mesma empresa.</p>
+    ${fullKey ? `<div class="key-new"><strong>Chave de "${esc(keyName)}": copie agora, ela não será mostrada de novo.</strong>
+        <div class="key-box"><code id="co-key-full">${esc(fullKey)}</code> <button type="button" id="co-key-copy">Copiar</button></div></div>` : ''}
+    ${keys.length ? `<div class="imp-table-wrap"><table class="dash-table">
+        <thead><tr><th>Sistema</th><th>Chave</th><th class="num">Consultas</th><th>Último uso</th><th></th></tr></thead>
+        <tbody>${keys.map((k) => `<tr><td>${esc(k.name)}</td><td><code>${esc(k.key_prefix)}…</code></td><td class="num">${fmtN(k.hits)}</td>
+          <td class="small">${k.last_used_at ? fmtDate(k.last_used_at) : 'nunca usada'}</td>
+          <td><button type="button" data-key-rename="${k.id}">Renomear</button> <button type="button" class="danger" data-key-revoke="${k.id}">Revogar</button></td></tr>`).join('')}</tbody>
+      </table></div>`
+      : '<p class="small muted">Sem chave. As consultas desta empresa só são contadas (e cobradas) quando ela usa uma chave.</p>'}
+    <div class="key-box"><input id="co-key-name" maxlength="60" placeholder="Nome do sistema, ex.: PDV" aria-label="Nome do sistema"> <button type="button" id="co-key-gen">+ Nova chave</button></div>
+    <p id="co-key-msg" class="msg"></p>
     <p class="muted small">Os sistemas do cliente enviam a chave em <code>?chave=</code> ou no header <code>X-Api-Key</code>, por exemplo:<br>
       <code class="wrap">${esc(example)}</code></p>`;
-  $('#co-key-gen').addEventListener('click', async () => {
-    if (c.has_api_key && !confirm('Gerar uma nova chave? Os sistemas que usam a chave atual deixarão de funcionar até receberem a nova.')) return;
-    const r = await api('POST', `/api/admin/companies/${c.id}/api-key`);
-    co.current = { ...co.current, ...r.company };
-    renderCompanyKey(co.current, r.api_key);
+  const update = (company, ...shown) => {
+    co.current = { ...co.current, ...company };
+    renderCompanyKey(co.current, ...shown);
     loadCompanies();
+  };
+  const run = async (action) => { try { await action(); } catch (err) { setMsg('#co-key-msg', err.message, 'error'); } };
+  const create = () => run(async () => {
+    const btn = $('#co-key-gen');
+    btn.disabled = true;
+    try {
+      const r = await api('POST', `/api/admin/companies/${c.id}/api-keys`, { name: $('#co-key-name').value });
+      update(r.company, r.api_key, r.name);
+    } finally { btn.disabled = false; }
   });
-  $('#co-key-revoke')?.addEventListener('click', async () => {
-    if (!confirm('Revogar a chave? Os sistemas desta empresa deixam de ser identificados (e, com a chave obrigatória, deixam de acessar).')) return;
-    co.current = { ...co.current, ...(await api('DELETE', `/api/admin/companies/${c.id}/api-key`)) };
-    renderCompanyKey(co.current);
-    loadCompanies();
-  });
+  $('#co-key-gen').addEventListener('click', create);
+  // Fica dentro do formulário da empresa: Enter cria a chave em vez de salvar o cadastro
+  $('#co-key-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } });
+  $('#co-key').querySelectorAll('[data-key-rename]').forEach((b) => b.addEventListener('click', () => run(async () => {
+    const k = keys.find((x) => x.id === Number(b.dataset.keyRename));
+    const name = prompt('Nome do sistema:', k.name);
+    if (name !== null) update(await api('PUT', `/api/admin/companies/${c.id}/api-keys/${k.id}`, { name }));
+  })));
+  $('#co-key').querySelectorAll('[data-key-revoke]').forEach((b) => b.addEventListener('click', () => run(async () => {
+    const k = keys.find((x) => x.id === Number(b.dataset.keyRevoke));
+    if (confirm(`Revogar a chave "${k.name}"? O sistema que a usa passa a receber erro. As outras chaves continuam valendo.`)) {
+      update(await api('DELETE', `/api/admin/companies/${c.id}/api-keys/${k.id}`));
+    }
+  })));
   $('#co-key-copy')?.addEventListener('click', () => {
     navigator.clipboard.writeText(fullKey).then(() => { $('#co-key-copy').textContent = 'Copiada ✔'; });
   });

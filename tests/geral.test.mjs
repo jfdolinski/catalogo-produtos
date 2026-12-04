@@ -1,5 +1,6 @@
 // Passa por todas as áreas do sistema contra o PostgreSQL: cadastro, imagens, mesclagem, painel, API pública,
 // usuários, empresas e cobrança, NCM e tributação, DCB e planilhas. Uso: node tests/geral.test.mjs
+import crypto from 'node:crypto';
 import { startStack, checker, gtin } from './helper.mjs';
 
 const { ok, failures } = checker();
@@ -114,10 +115,33 @@ try {
   ok('cria plano', plan.s === 201 && plan.b.monthly === 99.9, plan.b);
   const co = await api('POST', '/api/admin/companies', { cnpj: '33000167000101', razao_social: 'Empresa Teste SA', plan_id: plan.b.id });
   ok('cria empresa', co.s === 201 && co.b.plan?.name === 'Básico', co.b.error ?? '');
-  const key = (await api('POST', `/api/admin/companies/${co.b.id}/api-key`)).b.api_key;
+  const KEYS = `/api/admin/companies/${co.b.id}/api-keys`;
+  const newKey = async (name) => (await api('POST', KEYS, { name })).b;
+  const { api_key: key } = await newKey('PDV');
+  const site = await newKey('Site');
+  const siteId = site.company.api_keys.find((k) => k.name === 'Site').id;
+  ok('chave sem nome recusada', (await api('POST', KEYS, {})).s === 400);
+  ok('nome de chave repetido recusado', (await api('POST', KEYS, { name: 'pdv' })).s === 409);
+  ok('hash da chave não aparece', !/hash/.test(JSON.stringify(site)), site);
+  const useKey = async (k) => (await fetch(`${base}/api/v1/categories`, { headers: { 'X-Api-Key': k } })).status;
+  ok('renomeia a chave', (await api('PUT', `${KEYS}/${siteId}`, { name: 'Loja virtual' })).b.api_keys[1].name === 'Loja virtual');
+  // Chave do tempo em que havia uma só por empresa: continua valendo depois de atualizar, e revogada não volta
+  const oldKey = 'cat_chave_antiga_de_teste';
+  await sql(`UPDATE companies SET api_key_hash = '${crypto.createHash('sha256').update(oldKey).digest('hex')}', api_key_prefix = 'cat_chave_' WHERE id = ${co.b.id}`);
+  await st.restart();
+  const oldRow = (await api('GET', `/api/admin/companies/${co.b.id}`)).b.api_keys.find((k) => k.name === 'Chave principal');
+  ok('chave antiga continua valendo', await useKey(oldKey) === 200 && !!oldRow, oldRow);
+  await api('DELETE', `${KEYS}/${oldRow.id}`);
+  await st.restart();
+  ok('chave antiga revogada não volta', await useKey(oldKey) === 401);
+  ok('chave de outra empresa não é alterada', (await api('DELETE', `/api/admin/companies/999999/api-keys/${siteId}`)).s === 404);
+  ok('as duas chaves valem', await useKey(key) === 200 && await useKey(site.api_key) === 200);
+  await api('DELETE', `${KEYS}/${siteId}`);
+  ok('revogar uma não afeta a outra', await useKey(site.api_key) === 401 && await useKey(key) === 200);
+  await sql(`DELETE FROM company_usage WHERE company_id = ${co.b.id}`);
   for (let i = 0; i < 3; i++) await fetch(`${base}/api/v1/barcodes/${A}?chave=${key}`);
   const co2 = (await api('GET', `/api/admin/companies/${co.b.id}`)).b;
-  ok('consumo da empresa pela chave', co2.usage_today === 3 && co2.usage_month === 3, [co2.usage_today, co2.usage_month]);
+  ok('consumo da empresa pela chave', co2.usage_today === 3 && co2.usage_month === 3 && co2.api_keys.length === 1 && co2.api_keys[0].hits === 5 && !!co2.api_keys[0].last_used_at, [co2.usage_today, co2.usage_month]);
   const period = new Date().toLocaleDateString('sv-SE').slice(0, 7);
   const gen = await api('POST', '/api/admin/invoices/generate', { period });
   const bill = (await api('GET', `/api/admin/billing?period=${period}`)).b;

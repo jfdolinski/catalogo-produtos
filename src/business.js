@@ -21,12 +21,14 @@ const str = (v, max = 300) => String(v ?? '').trim().slice(0, max);
 
 export async function companyByKey(key) {
   if (!key) return null;
-  return (await db.prepare('SELECT id, razao_social, nome_fantasia, status FROM companies WHERE api_key_hash = ?').get(sha256(key))) || null;
+  return (await db.prepare(`SELECT c.id, c.razao_social, c.nome_fantasia, c.status, k.id AS key_id
+    FROM company_keys k JOIN companies c ON c.id = k.company_id WHERE k.key_hash = ?`).get(sha256(key))) || null;
 }
 
-export async function countUsage(companyId) {
+export async function countUsage(companyId, keyId) {
   await db.prepare(`INSERT INTO company_usage (company_id, day, hits) VALUES (?, date('now', 'localtime'), 1)
     ON CONFLICT(company_id, day) DO UPDATE SET hits = company_usage.hits + 1`).run(companyId);
+  await db.prepare("UPDATE company_keys SET hits = hits + 1, last_used_at = datetime('now') WHERE id = ?").run(keyId);
 }
 
 const usageInPeriod = async (companyId, period) => (await db.prepare(
@@ -211,14 +213,19 @@ export function mountBusiness(admin) {
   // pendente: criada pelo "Cadastre-se", aguardando o administrador conferir (sem acesso à API nem fatura)
   const STATUSES = ['ativa', 'pendente', 'suspensa', 'cancelada'];
 
+  const keysOf = async (companyId) => (await db.prepare('SELECT id, name, key_prefix, hits, last_used_at, created_at FROM company_keys WHERE company_id = ? ORDER BY id').all(companyId))
+    .map((k) => ({ ...k, last_used_at: iso(k.last_used_at), created_at: iso(k.created_at) }));
+
   async function companyOut(c) {
     const plan = c.plan_id ? await db.prepare('SELECT * FROM plans WHERE id = ?').get(c.plan_id) : null;
     const period = currentPeriod();
-    const { api_key_hash, ...rest } = c;
+    const { api_key_hash, api_key_prefix, ...rest } = c; // colunas antigas, de quando havia uma chave só
+    const keys = await keysOf(c.id);
     return {
       ...rest,
       cnpj_formatted: formatCnpj(c.cnpj),
-      has_api_key: !!api_key_hash,
+      has_api_key: keys.length > 0,
+      api_keys: keys,
       plan: plan ? { id: plan.id, name: plan.name, monthly: plan.monthly, included: plan.included, extra_price: plan.extra_price } : null,
       usage_month: await usageInPeriod(c.id, period),
       usage_today: (await db.prepare("SELECT COALESCE(SUM(hits), 0) AS n FROM company_usage WHERE company_id = ? AND day = date('now', 'localtime')").get(c.id)).n,
@@ -328,19 +335,43 @@ export function mountBusiness(admin) {
     res.status(204).end();
   });
 
-  // Gera (ou troca) a chave de acesso à API. A chave completa só é mostrada nesta resposta.
-  admin.post('/companies/:id/api-key', async (req, res) => {
+  // Chaves de acesso à API, uma por sistema. A chave completa só é mostrada na resposta da criação.
+  async function keyName(raw, companyId, exceptId = 0) {
+    const name = str(raw, 60);
+    if (!name) throw new HttpError(400, 'Informe o nome do sistema que vai usar a chave');
+    if (await db.prepare('SELECT 1 FROM company_keys WHERE company_id = ? AND lower(name) = lower(?) AND id <> ?').get(companyId, name, exceptId)) {
+      throw new HttpError(409, `Esta empresa já tem uma chave chamada "${name}"`);
+    }
+    return name;
+  }
+  async function getKey(req) {
+    const c = await getCompany(req.params.id);
+    const k = await db.prepare('SELECT * FROM company_keys WHERE id = ? AND company_id = ?').get(Number(req.params.keyId), c.id);
+    if (!k) throw new HttpError(404, 'Chave não encontrada');
+    return k;
+  }
+
+  admin.post('/companies/:id/api-keys', async (req, res) => {
     const id = (await getCompany(req.params.id)).id;
+    const name = await keyName(req.body?.name, id);
     const key = `cat_${crypto.randomBytes(20).toString('hex')}`;
-    await db.prepare("UPDATE companies SET api_key_hash = ?, api_key_prefix = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(sha256(key), key.slice(0, 10), id);
-    res.json({ api_key: key, company: await companyOut(await getCompany(id)) });
+    await db.prepare('INSERT INTO company_keys (company_id, name, key_hash, key_prefix) VALUES (?, ?, ?, ?)').run(id, name, sha256(key), key.slice(0, 10));
+    res.status(201).json({ api_key: key, name, company: await companyOut(await getCompany(id)) });
   });
 
-  admin.delete('/companies/:id/api-key', async (req, res) => {
-    const id = (await getCompany(req.params.id)).id;
-    await db.prepare("UPDATE companies SET api_key_hash = NULL, api_key_prefix = '', updated_at = datetime('now') WHERE id = ?").run(id);
-    res.json(await companyOut(await getCompany(id)));
+  admin.put('/companies/:id/api-keys/:keyId', async (req, res) => {
+    const k = await getKey(req);
+    await db.prepare('UPDATE company_keys SET name = ? WHERE id = ?').run(await keyName(req.body?.name, k.company_id, k.id), k.id);
+    res.json(await companyOut(await getCompany(k.company_id)));
+  });
+
+  admin.delete('/companies/:id/api-keys/:keyId', async (req, res) => {
+    const k = await getKey(req);
+    await tx(async () => {
+      await db.prepare('DELETE FROM company_keys WHERE id = ?').run(k.id);
+      await db.prepare("UPDATE companies SET api_key_hash = NULL, api_key_prefix = '' WHERE api_key_hash = ?").run(k.key_hash);
+    });
+    res.json(await companyOut(await getCompany(k.company_id)));
   });
 
   // ---- Cobrança ----------------------------------------------------------------
@@ -352,7 +383,7 @@ export function mountBusiness(admin) {
       const plan = c.plan_id ? await db.prepare('SELECT * FROM plans WHERE id = ?').get(c.plan_id) : null;
       const inv = await db.prepare('SELECT * FROM invoices WHERE company_id = ? AND period = ?').get(c.id, period);
       return {
-        company: { id: c.id, name: c.nome_fantasia || c.razao_social, razao_social: c.razao_social, cnpj_formatted: formatCnpj(c.cnpj), status: c.status, has_api_key: !!c.api_key_hash },
+        company: { id: c.id, name: c.nome_fantasia || c.razao_social, razao_social: c.razao_social, cnpj_formatted: formatCnpj(c.cnpj), status: c.status, has_api_key: !!(await db.prepare('SELECT 1 FROM company_keys WHERE company_id = ?').get(c.id)) },
         plan: plan ? { id: plan.id, name: plan.name } : null,
         estimate: await calcInvoice(c, plan, period),
         invoice: inv ? invoiceOut(inv) : null,
