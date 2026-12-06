@@ -13,7 +13,7 @@ import { mountTax, productTax, checkUf, cleanNcmCode, checkTaxClass, fiscalValue
 import { mountTaxImport } from './tax-import.js';
 import { mountNfceImport } from './nfce-import.js';
 import { mountPmcImport, productPmc } from './pmc-import.js';
-import { mountCompetitorPrices, productCompetitorPrices } from './competitor-prices.js';
+import { mountCompetitorPrices, mountPublicCompetitorPrices, productCompetitorPrices } from './competitor-prices.js';
 import { mountNbs, productServiceTax, checkIbge, cleanNbsCode } from './nbs.js';
 import { mountCatalog } from './catalog-cache.js';
 import { cleanBody, cleanField, cleanLine, cleanProductField } from './text.js';
@@ -553,6 +553,7 @@ pub.get('/api/v1/categories', async (_req, res) => {
 });
 
 mountCatalog(pub, { hydrate, baseUrl });
+mountPublicCompetitorPrices(pub);
 
 // Link direto de imagem pelo código de barras: /img/7891234567895 (principal) ou /img/7891234567895/2
 pub.get(['/img/:code', '/img/:code/:n'], async (req, res) => {
