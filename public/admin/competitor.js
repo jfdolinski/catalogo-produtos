@@ -59,7 +59,8 @@ function renderCompetitorTable(box, prices, onDelete) {
 }
 
 // Liga uma caixa de colar + tabela a um produto. getId devolve o id do produto aberto.
-function competitorWidget({ paste, msg, table, count, getId }) {
+// onFilled recebe { name, ncm } quando o servidor preencheu o produto sem nome ou sem NCM.
+function competitorWidget({ paste, msg, table, count, getId, onFilled }) {
   const show = (prices) => {
     renderCompetitorTable($(table), prices, remove);
     if (count) $(count).textContent = prices.length || '';
@@ -82,6 +83,9 @@ function competitorWidget({ paste, msg, table, count, getId }) {
       $(paste).value = '';
       show(r.prices);
       const parts = [`${fmtN(r.added)} venda(s) nova(s)`];
+      if (r.filled?.name) parts.push(`nome preenchido: ${r.filled.name}`);
+      if (r.filled?.ncm) parts.push(`NCM preenchido: ${r.filled.ncm}`);
+      if (r.filled && Object.keys(r.filled).length) onFilled?.(r.filled);
       if (r.existing) parts.push(`${fmtN(r.existing)} já estava(m) guardada(s)`);
       if (r.ignored.length) parts.push(`${fmtN(r.ignored.length)} ignorada(s): ${[...new Set(r.ignored.map((x) => x.reason))].slice(0, 3).join('; ')}`);
       setMsg(msg, `${parts.join(', ')}.`, r.ignored.length ? 'info' : 'ok');

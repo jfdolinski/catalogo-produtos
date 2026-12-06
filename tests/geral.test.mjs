@@ -228,7 +228,21 @@ try {
   ok('JSON inválido', (await api('POST', `/api/admin/products/${pid}/competitor-prices`, { data: '{abc' })).s === 400);
   ok('nada aproveitado', (await api('POST', `/api/admin/products/${pid}/competitor-prices`, { data: JSON.stringify({ produtos: [venda('x', '1', '1', '0', { gtin: '7891234567895' })] }) })).s === 400);
   ok('preços no cadastro do produto', (await api('GET', `/api/admin/products/${pid}`)).b.competitor_prices?.length === 2);
-  ok('apaga uma venda', (await api('DELETE', `/api/admin/products/${pid}/competitor-prices/${cp.b.prices[0].id}`)).s === 200
+  ok('produto com nome e NCM não muda', !Object.keys(cp.b.filled ?? { x: 1 }).length, cp.b.filled);
+  // Produto sem nome e sem NCM: nome = descrição mais longa, NCM = o mais repetido
+  const semNome = await api('POST', '/api/admin/products', { name: 'PRODUTO NÃO CADASTRADO 7908966527117', barcodes: ['7908966527117'] });
+  const vSem = (id, desc, ncm) => ({ ...venda(id, '19.99', '19.99', '0', { gtin: '7908966527117' }), desc, ncm });
+  const cpf = await api('POST', `/api/admin/products/${semNome.b.id}/competitor-prices`, { data: JSON.stringify({ produtos: [
+    vSem('s1', 'COND ELSEVE COLLAGEN', '33059000'), vSem('s2', 'CONDICIONADOR ELSEVE COLLAGEN LIFTER 200ML', '33051000'),
+    vSem('s3', 'ELSEVECDCOL LIFT 200', '33059000'), vSem('s4', 'COND ELSEVE 200ML', '00000000')] }) });
+  const semDepois = (await api('GET', `/api/admin/products/${semNome.b.id}`)).b;
+  ok('preenche nome e NCM pelas vendas', cpf.b.filled?.ncm === '33059000' && /^condicionador elseve collagen lifter 200ml$/i.test(cpf.b.filled?.name ?? '')
+    && semDepois.name === cpf.b.filled.name && semDepois.ncm === '33059000', [cpf.b.filled, semDepois.name, semDepois.ncm]);
+  await api('PUT', `/api/admin/products/${semNome.b.id}`, { name: 'Nome Escolhido' });
+  const cpf2 = await api('POST', `/api/admin/products/${semNome.b.id}/competitor-prices`, { data: JSON.stringify({ produtos: [vSem('s5', 'DESCRICAO BEM MAIS LONGA DO QUE TODAS AS OUTRAS', '11111111')] }) });
+  ok('nome já dado não é trocado', !Object.keys(cpf2.b.filled ?? { x: 1 }).length && (await api('GET', `/api/admin/products/${semNome.b.id}`)).b.name === 'Nome Escolhido', cpf2.b.filled);
+  await api('DELETE', `/api/admin/products/${semNome.b.id}`);
+  ok('apaga uma venda',(await api('DELETE', `/api/admin/products/${pid}/competitor-prices/${cp.b.prices[0].id}`)).s === 200
     && (await api('GET', `/api/admin/products/${pid}/competitor-prices`)).b.prices.length === 1);
   // ---- NBS (serviços) e alíquotas por município
   const nbsCsv = 'NBS;Descrição;Item LC 116;ISS;cClassTrib\n1.01;Seção de construção;;;\n1.0101.11.00;Serviços de construção de edificações;7.02;3;000001\n1.1403.10.00;Serviços de aplicação de vacinas;4.03;2,5;\n1.0101.11.00;Repetida;;;\n';

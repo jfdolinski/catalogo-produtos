@@ -79,7 +79,36 @@ async function productOr404(id) {
   return p.id;
 }
 
-export function mountCompetitorPrices(admin) {
+// Produto sem nome (cadastro automático) ou sem NCM: usa as vendas guardadas.
+// Nome = a descrição mais longa; NCM = o mais repetido (empate: o da venda mais recente).
+export function pickFromPrices(prices) {
+  const name = prices.map((r) => clean(r.description)).filter(Boolean)
+    .reduce((best, d) => (d.length > best.length ? d : best), '');
+  const votes = new Map();
+  for (const r of prices) {
+    if (!/^\d{8}$/.test(r.ncm || '') || /^0+$/.test(r.ncm)) continue;
+    const v = votes.get(r.ncm) || { n: 0, at: '' };
+    v.n++;
+    if ((r.sold_at || '') > v.at) v.at = r.sold_at || '';
+    votes.set(r.ncm, v);
+  }
+  const ncm = [...votes].sort((a, b) => b[1].n - a[1].n || (b[1].at > a[1].at ? 1 : -1))[0]?.[0] ?? '';
+  return { name, ncm };
+}
+
+async function fillMissing(id, prices, { applyFields, AUTO_NAME }) {
+  const p = await db.prepare('SELECT name, ncm FROM products WHERE id = ?').get(id);
+  const pick = pickFromPrices(prices);
+  const data = {};
+  if ((!p.name || p.name.startsWith(AUTO_NAME)) && pick.name) data.name = pick.name;
+  if (!p.ncm && pick.ncm) data.ncm = pick.ncm;
+  if (!Object.keys(data).length) return {};
+  await applyFields(id, data, { group: null, renew: false });
+  const after = await db.prepare('SELECT name, ncm FROM products WHERE id = ?').get(id);
+  return Object.fromEntries(Object.keys(data).map((k) => [k, after[k]]));
+}
+
+export function mountCompetitorPrices(admin, deps) {
   admin.get('/products/:id/competitor-prices', async (req, res) => {
     const id = await productOr404(req.params.id);
     res.json({ prices: await productCompetitorPrices(id) });
@@ -115,7 +144,9 @@ export function mountCompetitorPrices(admin) {
         if (out.changes) added++; else existing++;
       });
     });
-    res.json({ added, existing, ignored, prices: await productCompetitorPrices(id) });
+    const prices = await productCompetitorPrices(id);
+    const filled = await fillMissing(id, prices, deps);
+    res.json({ added, existing, ignored, filled, prices });
   });
 
   admin.delete('/products/:id/competitor-prices', async (req, res) => {

@@ -36,7 +36,18 @@ function setMsg(sel, text, kind = 'ok') {
 const queue = { ids: [], index: 0, product: null, lookup: null };
 const qForm = $('#q-form');
 // Preços da concorrência do item aberto (competitor.js)
-const queueCp = competitorWidget({ paste: '#q-cp-paste', msg: '#q-cp-msg', table: '#q-cp-table', count: '#q-cp-count', getId: () => queue.product?.id });
+const queueCp = competitorWidget({ paste: '#q-cp-paste', msg: '#q-cp-msg', table: '#q-cp-table', count: '#q-cp-count', getId: () => queue.product?.id,
+  // Produto sem nome: o nome tirado das vendas entra no formulário (senão "Salvar e próximo" gravaria vazio)
+  onFilled: (filled) => {
+    const p = queue.product;
+    if (!p) return;
+    Object.assign(p, filled);
+    if (filled.name) {
+      if (!qForm.elements.name.value.trim()) qForm.elements.name.value = filled.name;
+      qForm.elements.name.placeholder = '';
+      $('#q-title').textContent = filled.name;
+    }
+  } });
 
 $('#q-start').addEventListener('click', async () => {
   const source = $('#q-source').value;

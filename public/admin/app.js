@@ -851,7 +851,14 @@ $('#merge-dialog').addEventListener('close', async () => {
 // Preços da concorrência (colados na Atualização ou aqui)
 let productCp = null;
 function renderCompetitors(p) {
-  productCp ??= competitorWidget({ paste: '#p-cp-paste', msg: '#p-cp-msg', table: '#p-cp-table', count: '#ptab-cp-count', getId: () => state.current?.id });
+  productCp ??= competitorWidget({ paste: '#p-cp-paste', msg: '#p-cp-msg', table: '#p-cp-table', count: '#ptab-cp-count', getId: () => state.current?.id,
+    onFilled: (filled) => {
+      if (!state.current) return;
+      Object.assign(state.current, filled);
+      for (const [k, v] of Object.entries(filled)) form.elements[k].value = v;
+      if (filled.name) $('#form-title').textContent = `#${state.current.id} · ${filled.name}`;
+      window.renderTaxPreview?.();
+    } });
   $('#cp-new').classList.toggle('hidden', !!p);
   $('#cp-edit').classList.toggle('hidden', !p);
   productCp.show(p?.competitor_prices || []);

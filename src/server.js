@@ -1587,7 +1587,7 @@ const MAX_IMPORT_ROWS = 20000;
 mountDcb(admin, sheetUpload);
 mountTaxImport(admin, sheetUpload, { applyFields });
 mountPmcImport(admin, sheetUpload);
-mountCompetitorPrices(admin);
+mountCompetitorPrices(admin, { applyFields, AUTO_NAME });
 mountNbs(admin, sheetUpload);
 mountNfceImport(admin, { applyFields, autoRegister, findBarcode, insertBarcode, AUTO_NAME });
 
