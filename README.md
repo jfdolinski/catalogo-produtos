@@ -103,7 +103,7 @@ Só produtos marcados como **ativos** aparecem.
 | `GET /api/v1/products/{id}`            | Produto por id                                            |
 | `GET /api/v1/products?q=&category=&page=&limit=` | Busca paginada (nome, SKU, marca, descrição, código) |
 | `GET /api/v1/categories`               | Categorias e quantidade de produtos                       |
-| `POST /api/v1/competitor-prices`      | Preços da concorrência de até 200 produtos (`{"items":[{"key","product_id" ou "barcodes"}]}`); sempre exige a chave e não cadastra código desconhecido |
+| `POST /api/v1/competitor-prices`      | Preços da concorrência de até 200 produtos (`{"items":[{"key","product_id" ou "barcodes"}]}`); sempre exige a chave, não conta na cobrança e não cadastra código desconhecido |
 | `GET /api/v1/catalog.json`             | Catálogo completo em JSON                                 |
 | `GET /api/v1/catalog.csv`              | Catálogo completo em CSV (`;`, UTF-8, abre no Excel)       |
 

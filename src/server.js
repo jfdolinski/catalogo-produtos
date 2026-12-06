@@ -490,7 +490,8 @@ pub.use(['/api/v1', '/img'], async (req, _res, next) => {
     if (!company) throw new HttpError(401, 'Chave de acesso inválida');
     if (company.status !== 'ativa') throw new HttpError(403, 'Acesso desta empresa está suspenso. Entre em contato com o fornecedor do catálogo.');
     req.company = company;
-    await countUsage(company.id, company.key_id);
+    // Preços da concorrência (o sistema do cliente mostra no caixa e no cadastro) não contam na cobrança.
+    if (!(req.method === 'POST' && req.originalUrl.split('?')[0] === '/api/v1/competitor-prices')) await countUsage(company.id, company.key_id);
   } else if (getSettings().exigir_chave) {
     throw new HttpError(401, 'Informe a chave de acesso da empresa (?chave=... ou header X-Api-Key)');
   }

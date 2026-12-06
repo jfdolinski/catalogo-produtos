@@ -232,12 +232,14 @@ try {
     .then(async (r) => ({ s: r.status, b: await r.json().catch(() => null) }));
   ok('API pública de concorrência exige chave', (await pubCp({ items: [{ key: 'a', product_id: pid }] }, {})).s === 401);
   ok('API pública de concorrência exige a lista', (await pubCp({})).s === 400);
+  const usageBefore = (await api('GET', `/api/admin/companies/${co.b.id}`)).b.usage_today;
   const unknownCode = gtin('789100000999');
   const pc = await pubCp({ items: [{ key: 'id', product_id: pid }, { key: 'cod', barcodes: ['', unknownCode, E] }, { key: 'nada', barcodes: [unknownCode] }] });
   const [byId, byCode, none] = pc.b?.items ?? [];
   ok('concorrência pelo número e pelo código', pc.s === 200 && byId.key === 'id' && byId.product_id === pid && byId.prices.length === 2
     && byCode.product_id === pid && byCode.prices.length === 2 && none.product_id === null && none.prices.length === 0, pc.b);
   ok('concorrência sem colunas internas', byId.prices[1].price === 20.42 && byId.prices[1].city === 'CURITIBA' && !('source_id' in byId.prices[1]) && !('id' in byId.prices[1]), byId.prices[1]);
+  ok('concorrência não conta na cobrança', (await api('GET', `/api/admin/companies/${co.b.id}`)).b.usage_today === usageBefore, usageBefore);
   ok('código desconhecido não vira pendente', (await api('GET', `/api/admin/code/${unknownCode}`)).b.found === false);
   ok('API pública de concorrência limita a lista', (await pubCp({ items: Array.from({ length: 201 }, (_, i) => ({ key: String(i) })) })).s === 400);
   ok('preços no cadastro do produto', (await api('GET', `/api/admin/products/${pid}`)).b.competitor_prices?.length === 2);
