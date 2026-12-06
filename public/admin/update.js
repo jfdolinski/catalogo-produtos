@@ -35,6 +35,8 @@ function setMsg(sel, text, kind = 'ok') {
 // ============================================================ Fila de atualização
 const queue = { ids: [], index: 0, product: null, lookup: null };
 const qForm = $('#q-form');
+// Preços da concorrência do item aberto (competitor.js)
+const queueCp = competitorWidget({ paste: '#q-cp-paste', msg: '#q-cp-msg', table: '#q-cp-table', count: '#q-cp-count', getId: () => queue.product?.id });
 
 $('#q-start').addEventListener('click', async () => {
   const source = $('#q-source').value;
@@ -66,6 +68,7 @@ async function loadQueueItem() {
     return loadQueueItem();
   }
   queue.product = p;
+  queueCp.show(p.competitor_prices);
   $('#q-empty').classList.add('hidden');
   $('#q-item').classList.remove('hidden');
   renderQueueItem(p);
@@ -255,6 +258,8 @@ window.addEventListener('paste', (e) => {
   const text = e.clipboardData?.getData('text') || '';
   const inField = ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
   if (!inField && /^https?:\/\/\S+$/.test(text.trim())) { e.preventDefault(); addQueueImageUrl(text.trim()); }
+  // JSON da consulta de preços colado fora da caixa: vai para os preços da concorrência
+  else if (!inField && looksLikeCompetitorJson(text)) { e.preventDefault(); queueCp.save(text); }
 });
 
 async function saveQueueItem() {

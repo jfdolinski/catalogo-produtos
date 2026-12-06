@@ -570,3 +570,17 @@ code.wrap { word-break: break-all; }
 /* Aba Tributação: Produto usa NCM, origem e ICMS/IPI; Serviço usa NBS e município */
 .prod-pane.is-service .tax-product { display: none; }
 .prod-pane:not(.is-service) .tax-service { display: none; }
+
+/* Preços da concorrência */
+.cp-box { margin-top: 14px; }
+.cp-box h3 { margin: 0 0 6px; font-size: 14px; }
+#q-cp-paste, #p-cp-paste { width: 100%; font-family: ui-monospace, monospace; font-size: 12px; resize: vertical; }
+.cp-summary { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; margin: 6px 0 8px; font-size: 13px; }
+.cp-summary button { margin-left: auto; }
+.cp-wrap { max-height: 360px; }
+.cp-table tfoot th { border-top: 2px solid var(--border); padding: 6px 6px 6px 0; color: inherit; font-weight: 600; }
+.cp-table .nowrap { white-space: nowrap; }
+.dash-table-wrap .cp-table th:first-child, .dash-table-wrap .cp-table td:first-child { width: auto; max-width: none; min-width: 0; white-space: nowrap; }
+.cp-table td:nth-child(2) { min-width: 140px; }
+.cp-table td:nth-child(3) { min-width: 160px; }
+.cp-table td:nth-child(4) { min-width: 160px; }

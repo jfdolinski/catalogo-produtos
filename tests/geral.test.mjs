@@ -212,6 +212,24 @@ try {
   await api('POST', '/api/admin/pmc/import/apply', { rows: mpv2.b.rows });
   pmcs = (await api('GET', `/api/admin/products/${pid}`)).b.pmc;
   ok('substitui o PMC do estado e mantém o preço de fábrica', pmcs.length === 2 && pmcs[0].pmc === 16.1 && pmcs[0].factory_price === 10.5, pmcs);
+
+  // ---- Preços da concorrência (JSON colado)
+  const loja = (nome) => ({ codigo: nome, nm_fan: nome, nm_emp: `${nome} LTDA`, tp_logr: 'RUA', nm_logr: 'XV DE NOVEMBRO', nr_logr: '10', complemento: '', bairro: 'CENTRO', mun: 'CURITIBA', uf: 'PR' });
+  const venda = (id, valor, tabela, desc, extra = {}) => ({ id, desc: 'COND TESTE 200ML', ncm: '33059000', valor_desconto: desc, valor_tabela: tabela, valor, datahora: '2026-12-03T14:37:54.380Z', distkm: '0.270', gtin: E, nrdoc: '0001', estabelecimento: loja(id), ...extra });
+  const colado = JSON.stringify({ tempo: 62, produtos: [venda('a', '19.99', '19.99', '0.00'), venda('b', '20.42', '24.90', '4.48'), venda('c', '5.00', '5.00', '0.00', { gtin: '7891234567895' }), venda('d', '0.00', '0', '0')], total: 4 });
+  const cp = await api('POST', `/api/admin/products/${pid}/competitor-prices`, { data: colado });
+  ok('grava preços da concorrência', cp.s === 200 && cp.b.added === 2 && cp.b.ignored.length === 2 && cp.b.prices.length === 2, cp.b);
+  ok('ignora outro código de barras e valor zerado', cp.b.ignored?.some((x) => /não é deste produto/.test(x.reason)) && cp.b.ignored?.some((x) => /zerado/.test(x.reason)), cp.b.ignored);
+  const cpRow = cp.b.prices?.[1];
+  ok('guarda colunas da venda', cpRow?.price === 20.42 && cpRow.list_price === 24.9 && cpRow.discount === 4.48 && cpRow.store_name === 'b' && cpRow.company_name === 'b LTDA'
+    && cpRow.city === 'CURITIBA' && cpRow.address === 'RUA XV DE NOVEMBRO, 10' && cpRow.distance_km === 0.27 && cpRow.sold_at === '2026-12-03T14:37:54.380Z', cpRow);
+  const cp2 = await api('POST', `/api/admin/products/${pid}/competitor-prices`, { data: colado });
+  ok('colar de novo não duplica', cp2.b.added === 0 && cp2.b.existing === 2 && cp2.b.prices.length === 2, cp2.b);
+  ok('JSON inválido', (await api('POST', `/api/admin/products/${pid}/competitor-prices`, { data: '{abc' })).s === 400);
+  ok('nada aproveitado', (await api('POST', `/api/admin/products/${pid}/competitor-prices`, { data: JSON.stringify({ produtos: [venda('x', '1', '1', '0', { gtin: '7891234567895' })] }) })).s === 400);
+  ok('preços no cadastro do produto', (await api('GET', `/api/admin/products/${pid}`)).b.competitor_prices?.length === 2);
+  ok('apaga uma venda', (await api('DELETE', `/api/admin/products/${pid}/competitor-prices/${cp.b.prices[0].id}`)).s === 200
+    && (await api('GET', `/api/admin/products/${pid}/competitor-prices`)).b.prices.length === 1);
   // ---- NBS (serviços) e alíquotas por município
   const nbsCsv = 'NBS;Descrição;Item LC 116;ISS;cClassTrib\n1.01;Seção de construção;;;\n1.0101.11.00;Serviços de construção de edificações;7.02;3;000001\n1.1403.10.00;Serviços de aplicação de vacinas;4.03;2,5;\n1.0101.11.00;Repetida;;;\n';
   const nbpv = await upload('/api/admin/nbs/import/nbs/preview', [['file', 'nbs.csv', nbsCsv]]);

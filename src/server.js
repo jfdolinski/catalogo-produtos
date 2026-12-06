@@ -13,6 +13,7 @@ import { mountTax, productTax, checkUf, cleanNcmCode, checkTaxClass, fiscalValue
 import { mountTaxImport } from './tax-import.js';
 import { mountNfceImport } from './nfce-import.js';
 import { mountPmcImport, productPmc } from './pmc-import.js';
+import { mountCompetitorPrices, productCompetitorPrices } from './competitor-prices.js';
 import { mountNbs, productServiceTax, checkIbge, cleanNbsCode } from './nbs.js';
 import { mountCatalog } from './catalog-cache.js';
 import { cleanBody, cleanField, cleanLine, cleanProductField } from './text.js';
@@ -781,6 +782,7 @@ admin.get('/products/:id', async (req, res) => {
   p.requests = await db.prepare('SELECT * FROM barcode_requests WHERE product_id = ? ORDER BY first_requested_at, code').all(p.id);
   p.merges = await mergeHistory(p.id);
   p.pmc = await productPmc(p.id);
+  p.competitor_prices = await productCompetitorPrices(p.id);
   const af = await db.prepare("SELECT source, fields, filled_at FROM autofill_log WHERE product_id = ? AND source <> ''").get(p.id);
   p.autofill = af ? { source: af.source, fields: JSON.parse(af.fields), filled_at: iso(af.filled_at) } : null;
   res.json(p);
@@ -885,6 +887,8 @@ admin.post('/merge', async (req, res) => {
         AND uf NOT IN (SELECT uf FROM product_tax_uf WHERE product_id = ?)`).run(targetId, sid, targetId);
       await db.prepare(`UPDATE product_pmc SET product_id = ? WHERE product_id = ?
         AND uf NOT IN (SELECT uf FROM product_pmc WHERE product_id = ?)`).run(targetId, sid, targetId);
+      await db.prepare(`UPDATE product_competitor_prices c SET product_id = ? WHERE c.product_id = ?
+        AND NOT EXISTS (SELECT 1 FROM product_competitor_prices t WHERE t.product_id = ? AND t.source_id = c.source_id)`).run(targetId, sid, targetId);
       await db.prepare(`UPDATE xml_observations o SET product_id = ? WHERE o.product_id = ?
         AND NOT EXISTS (SELECT 1 FROM xml_observations t WHERE t.product_id = ? AND t.uf = o.uf AND t.emitter = o.emitter)`).run(targetId, sid, targetId);
       if (targetPending) {
@@ -1583,6 +1587,7 @@ const MAX_IMPORT_ROWS = 20000;
 mountDcb(admin, sheetUpload);
 mountTaxImport(admin, sheetUpload, { applyFields });
 mountPmcImport(admin, sheetUpload);
+mountCompetitorPrices(admin);
 mountNbs(admin, sheetUpload);
 mountNfceImport(admin, { applyFields, autoRegister, findBarcode, insertBarcode, AUTO_NAME });
 

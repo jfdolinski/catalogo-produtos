@@ -758,6 +758,12 @@
               <label>SKU<input name="sku"></label>
               <label class="span2">Descrição<textarea name="description" rows="3"></textarea></label>
             </form>
+            <section class="cp-box">
+              <h3>Preços concorrência <span id="q-cp-count" class="ptab-count"></span></h3>
+              <textarea id="q-cp-paste" rows="2" placeholder="Cole aqui o JSON da consulta de preços (Ctrl+V): vira uma tabela e fica guardado no produto"></textarea>
+              <p id="q-cp-msg" class="msg"></p>
+              <div id="q-cp-table"></div>
+            </section>
             <p id="q-msg" class="msg"></p>
             <div class="q-actions">
               <button type="button" id="q-prev">◀ Anterior</button>
@@ -1100,6 +1106,7 @@
           <button type="button" data-ptab="general">Dados gerais</button>
           <button type="button" data-ptab="tax">Tributação</button>
           <button type="button" data-ptab="medicine">Medicamento <span id="ptab-medicine-count" class="ptab-count"></span></button>
+          <button type="button" data-ptab="competitors">Preços Concorrência <span id="ptab-cp-count" class="ptab-count"></span></button>
           <button type="button" data-ptab="links">Links e histórico</button>
         </div>
 
@@ -1260,6 +1267,16 @@
             <h3>PMC por estado</h3>
             <table class="dash-table"><thead><tr><th>UF</th><th class="num">Preço fábrica</th><th class="num">PMC</th><th>Atualizado em</th></tr></thead><tbody id="pmc-list"></tbody></table>
           </section>
+        </div>
+
+        <!-- Preços da concorrência -->
+        <div class="prod-pane" data-pane="competitors">
+          <p id="cp-new" class="empty small hidden">Os preços da concorrência podem ser colados depois de salvar o produto.</p>
+          <div id="cp-edit">
+            <textarea id="p-cp-paste" rows="2" placeholder="Cole aqui o JSON da consulta de preços (Ctrl+V)"></textarea>
+            <p id="p-cp-msg" class="msg"></p>
+            <div id="p-cp-table"></div>
+          </div>
         </div>
 
         <!-- Links e histórico -->
@@ -1546,6 +1563,7 @@
   </template>
 
   <script src="app.js"></script>
+  <script src="competitor.js"></script>
   <script src="update.js"></script>
   <script src="business.js"></script>
   <script src="dcb.js"></script>

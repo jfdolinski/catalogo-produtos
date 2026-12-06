@@ -492,6 +492,7 @@ function keepHistory(p) {
     p.requests ??= state.current.requests;
     p.merges ??= state.current.merges;
     p.pmc ??= state.current.pmc;
+    p.competitor_prices ??= state.current.competitor_prices;
   }
   return p;
 }
@@ -534,6 +535,7 @@ function fillForm(p) {
   renderPending(p);
   renderMerges(p);
   renderPmc(p);
+  renderCompetitors(p);
   renderRecordDates(p);
   $('#settings-form').classList.add('hidden');
   $('#empty').classList.add('hidden');
@@ -845,6 +847,15 @@ $('#merge-dialog').addEventListener('close', async () => {
     alert(err.message);
   }
 });
+
+// Preços da concorrência (colados na Atualização ou aqui)
+let productCp = null;
+function renderCompetitors(p) {
+  productCp ??= competitorWidget({ paste: '#p-cp-paste', msg: '#p-cp-msg', table: '#p-cp-table', count: '#ptab-cp-count', getId: () => state.current?.id });
+  $('#cp-new').classList.toggle('hidden', !!p);
+  $('#cp-edit').classList.toggle('hidden', !p);
+  productCp.show(p?.competitor_prices || []);
+}
 
 // PMC por estado (vem da importação de PMC, na Atualização); só leitura
 function renderPmc(p) {
