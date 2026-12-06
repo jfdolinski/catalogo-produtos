@@ -227,6 +227,21 @@ try {
   ok('colar de novo não duplica', cp2.b.added === 0 && cp2.b.existing === 2 && cp2.b.prices.length === 2, cp2.b);
   ok('JSON inválido', (await api('POST', `/api/admin/products/${pid}/competitor-prices`, { data: '{abc' })).s === 400);
   ok('nada aproveitado', (await api('POST', `/api/admin/products/${pid}/competitor-prices`, { data: JSON.stringify({ produtos: [venda('x', '1', '1', '0', { gtin: '7891234567895' })] }) })).s === 400);
+  // API pública em lote: só com chave, pelo número ou pelo código de barras, sem cadastrar desconhecido
+  const pubCp = (body, headers = { 'X-Api-Key': key }) => fetch(`${base}/api/v1/competitor-prices`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) })
+    .then(async (r) => ({ s: r.status, b: await r.json().catch(() => null) }));
+  ok('API pública de concorrência exige chave', (await pubCp({ items: [{ key: 'a', product_id: pid }] }, {})).s === 401);
+  ok('API pública de concorrência exige a lista', (await pubCp({})).s === 400);
+  const usageBefore = (await api('GET', `/api/admin/companies/${co.b.id}`)).b.usage_today;
+  const unknownCode = gtin('789100000999');
+  const pc = await pubCp({ items: [{ key: 'id', product_id: pid }, { key: 'cod', barcodes: ['', unknownCode, E] }, { key: 'nada', barcodes: [unknownCode] }] });
+  const [byId, byCode, none] = pc.b?.items ?? [];
+  ok('concorrência pelo número e pelo código', pc.s === 200 && byId.key === 'id' && byId.product_id === pid && byId.prices.length === 2
+    && byCode.product_id === pid && byCode.prices.length === 2 && none.product_id === null && none.prices.length === 0, pc.b);
+  ok('concorrência sem colunas internas', byId.prices[1].price === 20.42 && byId.prices[1].city === 'CURITIBA' && !('source_id' in byId.prices[1]) && !('id' in byId.prices[1]), byId.prices[1]);
+  ok('concorrência não conta na cobrança', (await api('GET', `/api/admin/companies/${co.b.id}`)).b.usage_today === usageBefore, usageBefore);
+  ok('código desconhecido não vira pendente', (await api('GET', `/api/admin/code/${unknownCode}`)).b.found === false);
+  ok('API pública de concorrência limita a lista', (await pubCp({ items: Array.from({ length: 201 }, (_, i) => ({ key: String(i) })) })).s === 400);
   ok('preços no cadastro do produto', (await api('GET', `/api/admin/products/${pid}`)).b.competitor_prices?.length === 2);
   ok('produto com nome e NCM não muda', !Object.keys(cp.b.filled ?? { x: 1 }).length, cp.b.filled);
   // Produto sem nome e sem NCM: nome = descrição mais longa, NCM = o mais repetido

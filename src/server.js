@@ -13,7 +13,7 @@ import { mountTax, productTax, checkUf, cleanNcmCode, checkTaxClass, fiscalValue
 import { mountTaxImport } from './tax-import.js';
 import { mountNfceImport } from './nfce-import.js';
 import { mountPmcImport, productPmc } from './pmc-import.js';
-import { mountCompetitorPrices, productCompetitorPrices } from './competitor-prices.js';
+import { mountCompetitorPrices, mountPublicCompetitorPrices, productCompetitorPrices } from './competitor-prices.js';
 import { mountNbs, productServiceTax, checkIbge, cleanNbsCode } from './nbs.js';
 import { mountCatalog } from './catalog-cache.js';
 import { cleanBody, cleanField, cleanLine, cleanProductField } from './text.js';
@@ -490,7 +490,8 @@ pub.use(['/api/v1', '/img'], async (req, _res, next) => {
     if (!company) throw new HttpError(401, 'Chave de acesso inválida');
     if (company.status !== 'ativa') throw new HttpError(403, 'Acesso desta empresa está suspenso. Entre em contato com o fornecedor do catálogo.');
     req.company = company;
-    await countUsage(company.id, company.key_id);
+    // Preços da concorrência (o sistema do cliente mostra no caixa e no cadastro) não contam na cobrança.
+    if (!(req.method === 'POST' && req.originalUrl.split('?')[0] === '/api/v1/competitor-prices')) await countUsage(company.id, company.key_id);
   } else if (getSettings().exigir_chave) {
     throw new HttpError(401, 'Informe a chave de acesso da empresa (?chave=... ou header X-Api-Key)');
   }
@@ -553,6 +554,7 @@ pub.get('/api/v1/categories', async (_req, res) => {
 });
 
 mountCatalog(pub, { hydrate, baseUrl });
+mountPublicCompetitorPrices(pub);
 
 // Link direto de imagem pelo código de barras: /img/7891234567895 (principal) ou /img/7891234567895/2
 pub.get(['/img/:code', '/img/:code/:n'], async (req, res) => {

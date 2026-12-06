@@ -162,3 +162,49 @@ export function mountCompetitorPrices(admin, deps) {
     res.json({ ok: true });
   });
 }
+
+// ---------------------------------------------------------------------------
+// API pública (outros sistemas, com a chave da empresa): preços da concorrência de vários produtos numa
+// chamada só (conta uma consulta). Cada item vem pelo número do produto no Catálogo ou pelos códigos de
+// barras; código desconhecido não cria cadastro pendente. Sempre exige a chave: são dados comerciais.
+// ---------------------------------------------------------------------------
+
+export const MAX_PUBLIC_ITEMS = 200;
+
+const publicPrice = (r) => ({
+  sold_at: r.sold_at, store_name: r.store_name, company_name: r.company_name, address: r.address, district: r.district,
+  city: r.city, uf: r.uf, description: r.description, ncm: r.ncm, doc_number: r.doc_number, distance_km: r.distance_km,
+  list_price: r.list_price, discount: r.discount, price: r.price,
+});
+
+async function activeProduct(item) {
+  const id = Number(item?.product_id);
+  if (Number.isInteger(id) && id > 0) {
+    const p = await db.prepare('SELECT id FROM products WHERE id = ? AND active = 1').get(id);
+    if (p) return p.id;
+  }
+  const codes = (Array.isArray(item?.barcodes) ? item.barcodes : []).map((c) => clean(c, 20).replace(/\D/g, '')).filter(Boolean).slice(0, 20);
+  for (const code of codes) {
+    const p = await db.prepare('SELECT p.id FROM products p JOIN barcodes b ON b.product_id = p.id WHERE b.code = ? AND p.active = 1').get(code);
+    if (p) return p.id;
+  }
+  return null;
+}
+
+export function mountPublicCompetitorPrices(pub) {
+  pub.post('/api/v1/competitor-prices', async (req, res) => {
+    if (!req.company) throw new HttpError(401, 'Informe a chave de acesso da empresa (header X-Api-Key)');
+    const list = req.body?.items;
+    if (!Array.isArray(list) || !list.length) throw new HttpError(400, 'Informe a lista "items"');
+    if (list.length > MAX_PUBLIC_ITEMS) throw new HttpError(400, `Máximo de ${MAX_PUBLIC_ITEMS} itens por vez`);
+    const items = await mapSeries(list, async (item) => {
+      const productId = await activeProduct(item);
+      return {
+        key: clean(item?.key, 100),
+        product_id: productId,
+        prices: productId ? (await productCompetitorPrices(productId)).map(publicPrice) : [],
+      };
+    });
+    res.json({ items });
+  });
+}
