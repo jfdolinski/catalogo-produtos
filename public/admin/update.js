@@ -43,7 +43,13 @@ const queueCp = competitorWidget({ paste: '#q-cp-paste', msg: '#q-cp-msg', table
     if (!p) return;
     Object.assign(p, filled);
     if (filled.name) {
-      if (!qForm.elements.name.value.trim()) qForm.elements.name.value = filled.name;
+      // Troca o campo se estiver vazio ou ainda com o nome sugerido (o usuário não mexeu)
+      const cur = qForm.elements.name.value.trim();
+      if (!cur || cur === queue.suggestedName) {
+        qForm.elements.name.value = filled.name;
+        queue.suggestedName = filled.name;
+        setMsg('#q-msg', 'Nome sugerido a partir dos preços da concorrência: confira antes de salvar.', 'info');
+      }
       qForm.elements.name.placeholder = '';
       $('#q-title').textContent = filled.name;
     }
@@ -93,6 +99,14 @@ async function loadQueueItem() {
   (nameInput.value ? qForm.elements.description : nameInput).focus();
 }
 
+function suggestQueueName(p) {
+  const tidy = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const fromPrices = (p.competitor_prices || []).map((r) => tidy(r.description)).reduce((a, d) => (d.length > a.length ? d : a), '');
+  if (fromPrices) return { name: fromPrices, source: 'dos preços da concorrência' };
+  const desc = tidy(String(p.description ?? '').split('\n')[0]);
+  return desc ? { name: desc, source: 'da descrição' } : null;
+}
+
 function renderQueueItem(p) {
   const auto = p.name.startsWith(AUTO_NAME_PREFIX);
   $('#q-title').textContent = auto ? 'Produto ainda sem nome' : p.name;
@@ -112,8 +126,12 @@ function renderQueueItem(p) {
     note.textContent = `Preenchido automaticamente por ${p.autofill.source} em ${fmtDate(p.autofill.filled_at)}`
       + (p.autofill.fields.length ? ` (${p.autofill.fields.map((f) => labels[f] || f).join(', ')})` : '') + ' — confira antes de salvar.';
   }
-  qForm.elements.name.value = auto ? '' : p.name;
+  // Sem nome: já sugere um (descrição mais longa dos preços da concorrência, senão a descrição do cadastro)
+  const suggested = auto ? suggestQueueName(p) : null;
+  queue.suggestedName = suggested?.name ?? '';
+  qForm.elements.name.value = auto ? queue.suggestedName : p.name;
   qForm.elements.name.placeholder = auto ? p.name : '';
+  if (suggested) setMsg('#q-msg', `Nome sugerido a partir ${suggested.source}: confira antes de salvar.`, 'info');
   for (const f of ['brand', 'category', 'unit', 'sku', 'description']) qForm.elements[f].value = p[f] ?? '';
   renderQueueImages(p);
 }
