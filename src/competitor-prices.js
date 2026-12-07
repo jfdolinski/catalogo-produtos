@@ -96,6 +96,38 @@ export function pickFromPrices(prices) {
   return { name, ncm };
 }
 
+// Confere se as vendas de uma colagem são do mesmo produto. Devolve os motivos para descartar
+// a colagem inteira (lista vazia = ok). Consultas com NCM fora do padrão, um NCM por venda ou
+// preços muito espalhados indicam dados trocados ou embaralhados.
+export const AUDIT = { badNcmShare: 0.2, minNcmShare: 0.6, priceFactor: 3 };
+const brl = (v) => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
+export function auditPrices(rows) {
+  const reasons = [];
+  const withNcm = rows.filter((r) => r.ncm && !/^0+$/.test(r.ncm));
+  const badNcm = withNcm.filter((r) => !/^\d{8}$/.test(r.ncm));
+  if (badNcm.length && badNcm.length >= rows.length * AUDIT.badNcmShare) {
+    reasons.push(`NCM fora do padrão (sem 8 dígitos) em ${badNcm.length} de ${rows.length} vendas`);
+  }
+  const counts = new Map();
+  withNcm.filter((r) => /^\d{8}$/.test(r.ncm)).forEach((r) => counts.set(r.ncm, (counts.get(r.ncm) || 0) + 1));
+  const valid = [...counts.values()].reduce((a, n) => a + n, 0);
+  const top = Math.max(0, ...counts.values());
+  if (counts.size >= 3 && top < valid * AUDIT.minNcmShare) {
+    reasons.push(`NCMs diferentes demais (${counts.size} NCMs; o mais comum aparece em só ${top} de ${valid} vendas)`);
+  }
+  if (rows.length >= 2) {
+    const prices = rows.map((r) => Number(r.price)).sort((a, b) => a - b);
+    const mid = prices.length / 2;
+    const median = prices.length % 2 ? prices[Math.floor(mid)] : (prices[mid - 1] + prices[mid]) / 2;
+    const out = prices.filter((p) => p > median * AUDIT.priceFactor || p < median / AUDIT.priceFactor).length;
+    if (out) {
+      reasons.push(`valores variados demais (de ${brl(prices[0])} a ${brl(prices[prices.length - 1])}, mediana ${brl(median)}; `
+        + `${out} venda(s) com mais de ${AUDIT.priceFactor}x de diferença)`);
+    }
+  }
+  return reasons;
+}
+
 async function fillMissing(id, prices, { applyFields, AUTO_NAME }) {
   const p = await db.prepare('SELECT name, ncm FROM products WHERE id = ?').get(id);
   const pick = pickFromPrices(prices);
@@ -132,6 +164,8 @@ export function mountCompetitorPrices(admin, deps) {
       const why = [...new Set(ignored.map((x) => x.reason))].slice(0, 3).join('; ');
       throw new HttpError(400, `Nenhum preço aproveitado: ${why}`);
     }
+    const problems = auditPrices(rows);
+    if (problems.length) throw new HttpError(400, `Importação descartada, os dados parecem inconsistentes: ${problems.join('; ')}. Nada foi gravado.`);
     let added = 0;
     let existing = 0;
     await tx(async () => {

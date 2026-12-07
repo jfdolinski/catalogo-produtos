@@ -259,6 +259,18 @@ try {
   await api('DELETE', `/api/admin/products/${semNome.b.id}`);
   ok('apaga uma venda',(await api('DELETE', `/api/admin/products/${pid}/competitor-prices/${cp.b.prices[0].id}`)).s === 200
     && (await api('GET', `/api/admin/products/${pid}/competitor-prices`)).b.prices.length === 1);
+  // Colagem inconsistente é descartada inteira
+  const colar = (vendas) => api('POST', `/api/admin/products/${pid}/competitor-prices`, { data: JSON.stringify({ produtos: vendas }) });
+  const emb = await colar([['e1', '0.31', '320054472'], ['e2', '16.02', '320008332'], ['e3', '18.50', '320005602'], ['e4', '73.94', '320053360']]
+    .map(([id, v, ncm]) => ({ ...venda(id, v, v, '0'), ncm })));
+  ok('descarta NCM fora do padrão e valores espalhados', emb.s === 400 && /descartada/.test(emb.b.error) && /NCM fora do padrão/.test(emb.b.error) && /valores variados/.test(emb.b.error), emb.b);
+  const var1 = await colar([venda('v1', '5.00', '5', '0'), venda('v2', '20.00', '20', '0'), venda('v3', '21.00', '21', '0'), venda('v4', '22.00', '22', '0')]);
+  ok('descarta valores muito variados', var1.s === 400 && /valores variados/.test(var1.b.error) && !/NCM/.test(var1.b.error), var1.b);
+  const ncms = await colar(['33059000', '33051000', '34011190', '30049099', '33059000'].map((n, i) => ({ ...venda(`n${i}`, '20', '20', '0'), ncm: n })));
+  ok('descarta NCMs diferentes demais', ncms.s === 400 && /NCMs diferentes demais/.test(ncms.b.error), ncms.b);
+  ok('nada gravado das colagens descartadas', (await api('GET', `/api/admin/products/${pid}/competitor-prices`)).b.prices.length === 1);
+  const boa = await colar([venda('ok1', '18.90', '18.90', '0'), venda('ok2', '24.90', '24.90', '0'), { ...venda('ok3', '21.00', '21', '0'), ncm: '33051000' }]);
+  ok('variação normal é aceita', boa.s === 200 && boa.b.added === 3, boa.b);
   // ---- NBS (serviços) e alíquotas por município
   const nbsCsv = 'NBS;Descrição;Item LC 116;ISS;cClassTrib\n1.01;Seção de construção;;;\n1.0101.11.00;Serviços de construção de edificações;7.02;3;000001\n1.1403.10.00;Serviços de aplicação de vacinas;4.03;2,5;\n1.0101.11.00;Repetida;;;\n';
   const nbpv = await upload('/api/admin/nbs/import/nbs/preview', [['file', 'nbs.csv', nbsCsv]]);
