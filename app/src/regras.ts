@@ -162,7 +162,9 @@ export function planoDaFoto(largura: number, altura: number, a: Pick<AjustesCame
   return { recorte, novo };
 }
 
-/** Página do Menor Preço (Nota Paraná) com o código já pesquisado; já em Curitiba (local=6gkzqf9vb, centro): sem a cidade o site abre só o mapa, sem pesquisar. */
-export function linkMenorPreco(codigo: string): string {
-  return `https://menorpreco.notaparana.pr.gov.br/app?termo=${encodeURIComponent(codigo.trim())}&local=6gkzqf9vb`;
+/** Página do Menor Preço (Nota Paraná) com o código já pesquisado, no ponto "local" (geohash da cidade da empresa do usuário, vindo do servidor);
+ * sem ele fica em Curitiba (6gkzqf9vb, centro): sem a cidade o site abre só o mapa, sem pesquisar. */
+export function linkMenorPreco(codigo: string, local?: string | null): string {
+  const ponto = local && /^[0-9b-hjkmnp-z]{5,12}$/.test(local) ? local : '6gkzqf9vb';
+  return `https://menorpreco.notaparana.pr.gov.br/app?termo=${encodeURIComponent(codigo.trim())}&local=${ponto}`;
 }

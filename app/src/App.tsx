@@ -80,6 +80,8 @@ const ORIGENS: { valor: Origem; nome: string }[] = [
 function Principal({ sessao, encerrar }: { sessao: Sessao; encerrar: (razao: string | null) => void }) {
   const api = useMemo(() => clienteDa(sessao, () => encerrar('Este celular foi desvinculado ou o usuário foi desativado. Vincule de novo pelo painel.')), [sessao, encerrar]);
   const [tela, setTela] = useState<Tela>({ qual: 'ler' });
+  // Cidade da empresa para o link do Menor Preço: a gravada no vínculo, atualizada ao abrir o app
+  const [localPreco, setLocalPreco] = useState(sessao.usuario.price_local ?? null);
   const [digitado, setDigitado] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [resumo, setResumo] = useState<string | null>(null);
@@ -169,7 +171,7 @@ function Principal({ sessao, encerrar }: { sessao: Sessao; encerrar: (razao: str
   // Confere o vínculo ao abrir (sem internet não desvincula). Versão nova do app: baixa e abre o instalador
   // sozinho, ao abrir e sempre que o app volta para a frente.
   useEffect(() => {
-    api.eu().catch(() => undefined);
+    api.eu().then((r) => { if (r?.user?.price_local) setLocalPreco(r.user.price_local); }).catch(() => undefined);
     // Posição para a auditoria das alterações: pede uma vez; negada, o app segue sem posição
     void pedirPermissaoLocalizacao();
     const conferir = () => {
@@ -304,6 +306,7 @@ function Principal({ sessao, encerrar }: { sessao: Sessao; encerrar: (razao: str
           api={api}
           inicial={tela.produto}
           aviso={tela.aviso}
+          localPreco={localPreco}
           aoFotografar={(p) => void fotografar(p)}
           aoProximo={(t) => (fila ? void abrirItem(fila, fila.indice + 1, t) : voltarParaLeitura(t))}
           fila={

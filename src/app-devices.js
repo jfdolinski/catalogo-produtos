@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import QRCode from 'qrcode';
 import { db, DATA_DIR } from './db.js';
+import { COMPANY_CITY_COLS } from './menor-preco.js';
 import { sha256, publicUser, loginBlocked, loginFailed, loginOk, APP_TOKEN_PREFIX } from './auth.js';
 import { HttpError, iso, tx } from './business.js';
 import { cleanLine } from './text.js';
@@ -96,8 +97,8 @@ export function mountAppDevices(app, admin, baseUrl) {
     if (!/^[A-Z0-9]{10}$/.test(code)) throw invalid();
     const token = APP_TOKEN_PREFIX + crypto.randomBytes(32).toString('base64url');
     const user = await tx(async () => {
-      const u = await db.get(`SELECT u.* FROM app_link_codes c JOIN users u ON u.id = c.user_id
-        WHERE c.code_hash = ? AND c.used_at IS NULL AND c.expires_at > datetime('now') AND u.active = 1`, sha256(code));
+      const u = await db.get(`SELECT u.*, ${COMPANY_CITY_COLS} FROM app_link_codes lc JOIN users u ON u.id = lc.user_id
+        WHERE lc.code_hash = ? AND lc.used_at IS NULL AND lc.expires_at > datetime('now') AND u.active = 1`, sha256(code));
       if (!u) return null;
       // Uso único mesmo com dois aparelhos lendo o mesmo QR ao mesmo tempo
       const used = await db.run("UPDATE app_link_codes SET used_at = datetime('now') WHERE code_hash = ? AND used_at IS NULL", sha256(code));

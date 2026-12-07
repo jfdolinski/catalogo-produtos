@@ -3,6 +3,7 @@
 // para criar os usuários e para os scripts de implantação/verificação.
 import crypto from 'node:crypto';
 import { db, ADMIN_TOKEN } from './db.js';
+import { priceLocal, COMPANY_CITY_COLS } from './menor-preco.js';
 
 // Módulos do painel que podem ser liberados por usuário
 export const MODULES = {
@@ -46,7 +47,9 @@ export const endSession = async token => await db.run('DELETE FROM sessions WHER
 export function publicUser(u) {
   const perms = u.is_admin ? Object.keys(MODULES) : JSON.parse(u.permissions || '[]').filter((p) => p in MODULES);
   return { id: u.id, name: u.name, login: u.login, is_admin: !!u.is_admin, active: !!u.active, permissions: perms,
-    master: !!u.master, created_at: u.created_at, last_login_at: u.last_login_at };
+    master: !!u.master, created_at: u.created_at, last_login_at: u.last_login_at,
+    // Ponto do link do Menor Preço: cidade da empresa do usuário (Curitiba se não houver)
+    price_local: priceLocal(u.company_city, u.company_uf) };
 }
 
 const MASTER = { id: 0, name: 'Administrador (token)', login: '', is_admin: 1, active: 1, master: true };
@@ -56,7 +59,7 @@ export const APP_TOKEN_PREFIX = 'app_';
 
 async function authenticateDevice(token) {
   const h = sha256(token);
-  const row = await db.get(`SELECT u.*, d.id AS device_id FROM app_devices d JOIN users u ON u.id = d.user_id
+  const row = await db.get(`SELECT u.*, ${COMPANY_CITY_COLS}, d.id AS device_id FROM app_devices d JOIN users u ON u.id = d.user_id
     WHERE d.token_hash = ? AND d.revoked_at IS NULL AND u.active = 1`, h);
   if (!row) return null;
   await db.run("UPDATE app_devices SET last_seen = datetime('now') WHERE token_hash = ? AND last_seen < datetime('now', '-5 minutes')", h);
@@ -70,7 +73,7 @@ export async function authenticate(token) {
     return publicUser(MASTER);
   }
   if (token.startsWith(APP_TOKEN_PREFIX)) return authenticateDevice(token);
-  const row = await db.get(`SELECT u.*, s.last_seen FROM sessions s JOIN users u ON u.id = s.user_id
+  const row = await db.get(`SELECT u.*, ${COMPANY_CITY_COLS}, s.last_seen FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ? AND s.expires_at > datetime('now') AND u.active = 1`, sha256(token));
   if (!row) return null;
   // Atualiza "visto por último" no máximo a cada 5 minutos

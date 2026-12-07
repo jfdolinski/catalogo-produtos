@@ -12,10 +12,11 @@ const mensagem = (e: unknown) => (e instanceof ErroApi ? e.message : 'Algo deu e
  * apaga fotos, marca como revisado. Tudo opcional: "Próximo produto" volta direto para a leitura.
  * Na fila de atualização, `fila` mostra a posição e troca o fim por "Salvar e próximo" / "Pular", como no painel.
  */
-export function TelaProduto({ api, inicial, aviso, aoFotografar, aoProximo, fila }: {
+export function TelaProduto({ api, inicial, aviso, localPreco, aoFotografar, aoProximo, fila }: {
   api: Api;
   inicial: Produto;
   aviso?: string | null;
+  localPreco?: { local: string; city: string } | null;
   aoFotografar: (p: Produto) => void;
   aoProximo: (resumo: string) => void;
   fila?: { posicao: number; total: number; aoAnterior?: () => void; aoSair: () => void };
@@ -126,8 +127,8 @@ export function TelaProduto({ api, inicial, aviso, aoFotografar, aoProximo, fila
       <Text style={estilos.titulo}>{p.name}</Text>
       <Text style={estilos.codigos}>{p.barcodes.map((b) => b.code).join(' · ')}{p.pending ? '  ·  pendente de atualização' : ''}</Text>
       {p.barcodes[0] ? (
-        <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(linkMenorPreco(p.barcodes[0].code))} style={estilos.linkPreco}>
-          <Text style={estilos.linkPrecoTexto}>💲 Ver preço no Menor Preço</Text>
+        <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(linkMenorPreco(p.barcodes[0].code, localPreco?.local))} style={estilos.linkPreco}>
+          <Text style={estilos.linkPrecoTexto}>💲 Ver preço no Menor Preço{localPreco ? ` (${localPreco.city})` : ''}</Text>
         </Pressable>
       ) : null}
       {erro ? <Alerta>{erro}</Alerta> : null}

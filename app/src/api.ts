@@ -12,6 +12,8 @@ export interface Usuario {
   login: string;
   permissions: string[];
   is_admin: boolean;
+  /** Ponto do Menor Preço: geohash e nome da cidade da empresa do usuário (Curitiba sem empresa) */
+  price_local?: { local: string; city: string };
 }
 
 /** Itens da fila de atualização, como no painel ('' = todos). */

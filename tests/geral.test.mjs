@@ -115,6 +115,25 @@ try {
   ok('cria plano', plan.s === 201 && plan.b.monthly === 99.9, plan.b);
   const co = await api('POST', '/api/admin/companies', { cnpj: '33000167000101', razao_social: 'Empresa Teste SA', plan_id: plan.b.id });
   ok('cria empresa', co.s === 201 && co.b.plan?.name === 'Básico', co.b.error ?? '');
+  // Link do Menor Preço na cidade da empresa do usuário logado
+  const localDe = async () => {
+    const t = (await (await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: 'maria.silva', password: pwd }) })).json()).token;
+    return (await (await fetch(`${base}/api/admin/check`, { headers: { Authorization: `Bearer ${t}` } })).json()).user?.price_local;
+  };
+  ok('sem empresa: Menor Preço em Curitiba', (await localDe())?.local === '6gkzqf9vb');
+  await sql(`UPDATE users SET company_id = ${co.b.id} WHERE login = 'maria.silva'`);
+  await sql(`UPDATE companies SET municipio = 'SAO JOSE DOS PINHAIS', uf = 'PR' WHERE id = ${co.b.id}`);
+  const sjp = await localDe();
+  ok('empresa no Paraná: cidade dela', sjp?.city === 'São José dos Pinhais' && /^6g[0-9a-z]{7}$/.test(sjp.local) && sjp.local !== '6gkzqf9vb', sjp);
+  await sql(`UPDATE companies SET municipio = 'Londrina' WHERE id = ${co.b.id}`);
+  const lg = await (await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: 'maria.silva', password: pwd }) })).json();
+  ok('login já traz a cidade', lg.user?.price_local?.city === 'Londrina', lg.user?.price_local);
+  ok('outra cidade, outro ponto', (await localDe())?.city === 'Londrina' && (await localDe()).local !== sjp.local);
+  await sql(`UPDATE companies SET municipio = 'São Paulo', uf = 'SP' WHERE id = ${co.b.id}`);
+  ok('fora do Paraná: Curitiba', (await localDe())?.local === '6gkzqf9vb');
+  ok('token de administração: Curitiba', (await api('GET', '/api/admin/check')).b.user?.price_local?.city === 'Curitiba');
+  await sql(`UPDATE users SET company_id = NULL WHERE login = 'maria.silva'`);
+  await sql(`UPDATE companies SET municipio = '', uf = '' WHERE id = ${co.b.id}`);
   const KEYS = `/api/admin/companies/${co.b.id}/api-keys`;
   const newKey = async (name) => (await api('POST', KEYS, { name })).b;
   const { api_key: key } = await newKey('PDV');

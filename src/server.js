@@ -16,6 +16,7 @@ import { mountPmcImport, productPmc } from './pmc-import.js';
 import { mountCompetitorPrices, mountPublicCompetitorPrices, productCompetitorPrices } from './competitor-prices.js';
 import { mountNbs, productServiceTax, checkIbge, cleanNbsCode } from './nbs.js';
 import { mountCatalog } from './catalog-cache.js';
+import { COMPANY_CITY_COLS } from './menor-preco.js';
 import { cleanBody, cleanField, cleanLine, cleanProductField } from './text.js';
 import { textCleanupSummary } from './text-cleanup.js';
 import { mountAppDevices, DOWNLOADS_DIR } from './app-devices.js';
@@ -670,7 +671,7 @@ app.post('/api/auth/login', async (req, res) => {
   const password = String(req.body.password || '');
   const key = `${login}|${req.ip}`;
   if (loginBlocked(key)) throw new HttpError(429, 'Muitas tentativas. Aguarde 15 minutos e tente de novo.');
-  const u = login && (await db.prepare('SELECT * FROM users WHERE login = ?').get(login));
+  const u = login && (await db.prepare(`SELECT u.*, ${COMPANY_CITY_COLS} FROM users u WHERE u.login = ?`).get(login));
   if (!u || !u.active || !verifyPassword(password, u.password_hash)) {
     loginFailed(key);
     // Senha certa, cadastro pelo site ainda não aprovado: diz o motivo (só para quem sabe a senha)

@@ -74,4 +74,6 @@ test('ajustes da câmera', async () => {
 
 test('link do Menor Preço', () => {
   assert.equal(linkMenorPreco(' 7898079002963 '), 'https://menorpreco.notaparana.pr.gov.br/app?termo=7898079002963&local=6gkzqf9vb');
+  assert.equal(linkMenorPreco('7898079002963', '6gge5kxyz'), 'https://menorpreco.notaparana.pr.gov.br/app?termo=7898079002963&local=6gge5kxyz', 'cidade da empresa');
+  assert.equal(linkMenorPreco('7898079002963', 'x&y'), 'https://menorpreco.notaparana.pr.gov.br/app?termo=7898079002963&local=6gkzqf9vb', 'ponto inválido');
 });
