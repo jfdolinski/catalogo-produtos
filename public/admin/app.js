@@ -50,7 +50,8 @@ async function api(method, url, body) {
 
 // ---------------------------------------------------------------- Login e permissões
 // Permissão do usuário logado (administrador tem todas)
-const can = (perm) => !!state.user && (state.user.is_admin || [perm].flat().some((p) => state.user.permissions.includes(p)));
+// O servidor já manda os módulos efetivos (administrador da Plataforma = todos; da empresa = os de empresa)
+const can = (perm) => !!state.user && [perm].flat().some((p) => state.user.permissions.includes(p));
 
 async function tryLogin(token, errorText = 'Sessão expirada; entre de novo') {
   state.token = token;
@@ -60,7 +61,8 @@ async function tryLogin(token, errorText = 'Sessão expirada; entre de novo') {
     localStorage.setItem('adminToken', token);
     $('#login').classList.add('hidden');
     $('#app').classList.remove('hidden');
-    $('#user-name').textContent = r.user.name;
+    $('#user-name').textContent = r.user.company_id ? `${r.user.name} · ${r.user.company_name || 'empresa'}` : `${r.user.name} · Plataforma`;
+    document.body.classList.toggle('company-user', !!r.user.company_id);
     document.querySelectorAll('[data-perm]').forEach((el) => el.classList.toggle('hidden', !can(el.dataset.perm.split(','))));
     $('#change-password').classList.toggle('hidden', r.user.master);
     if (r.user.master) $('#open-app-link').classList.add('hidden');
@@ -1024,6 +1026,11 @@ function applyRoute() {
 }
 window.addEventListener('hashchange', applyRoute);
 
+function goQueue(source) {
+  $('#q-source').value = source;
+  location.hash = '#/atualizar';
+}
+
 function goProducts(filter) {
   location.hash = '#/produtos';
   if (filter !== undefined) setFilter(filter);
@@ -1143,8 +1150,12 @@ async function loadDashboard() {
       <div class="card-sub">${c.sub}</div>
     </${tag}>`;
   }).join('');
+  // Usuário de empresa: a lista de Produtos é o catálogo inteiro, então o card abre a fila da Atualização (só os dela)
+  const QUEUE = ['pending', 'overdue', 'no_image', ''];
   $('#dash-cards').querySelectorAll('.card.clickable').forEach((el) => {
-    el.addEventListener('click', () => goProducts(cards[el.dataset.i].filter));
+    const filter = cards[el.dataset.i].filter;
+    if (d.scope && !QUEUE.includes(filter)) { el.classList.remove('clickable'); el.disabled = true; return; }
+    el.addEventListener('click', () => (d.scope ? goQueue(filter) : goProducts(filter)));
   });
 
   if ($('#dash-period').value !== 'custom') {
@@ -1168,7 +1179,7 @@ async function loadDashboard() {
   document.querySelectorAll('#dashboard .dash-list li[data-id]').forEach((li) => {
     li.addEventListener('click', () => goProduct(Number(li.dataset.id)));
   });
-  $('#dash-updated').textContent = `Atualizado em ${fmtDate(d.generated_at)} · atualiza sozinho a cada minuto`;
+  $('#dash-updated').textContent = `${d.scope ? `Produtos e consultas de ${d.scope.company_name || 'sua empresa'} · ` : ''}Atualizado em ${fmtDate(d.generated_at)} · atualiza sozinho a cada minuto`;
 }
 
 $('#dash-refresh').addEventListener('click', loadDashboard);

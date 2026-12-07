@@ -45,6 +45,8 @@ button.link, label.link { border: 0; background: none; color: var(--accent); cur
 button.icon { padding: 4px 8px; }
 a { color: var(--accent); }
 .hidden { display: none !important; }
+/* Usuário de empresa: esconde o que só a Plataforma faz (o servidor também recusa) */
+.company-user .platform-only { display: none !important; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .error { color: var(--danger); }

@@ -15,7 +15,16 @@ const STATUS_LABEL = { ativa: 'Ativa', pendente: 'Pendente', suspensa: 'Suspensa
 const co = { items: [], current: null, plans: [], timer: null };
 const coForm = $('#co-form');
 
+// Usuário de empresa vê só a própria empresa, sem alterar (o servidor recusa as alterações)
+const companyUser = () => !!state.user?.company_id;
+
 window.onCompaniesView = async () => {
+  if (companyUser()) {
+    co.plans = [];
+    await loadCompanies();
+    await openCompany(state.user.company_id);
+    return;
+  }
   await loadPlansForSelect();
   loadCompanies();
 };
@@ -88,7 +97,9 @@ function showCompanyForm() {
 async function openCompany(id) {
   const c = await api('GET', `/api/admin/companies/${id}`);
   co.current = c;
+  if (companyUser() && c.plan) co.plans = [{ ...c.plan, active: true }];
   fillCompanyForm(c);
+  for (const el of coForm.elements) if (el.name) el.disabled = companyUser();
   $('#co-title').textContent = c.nome_fantasia || c.razao_social;
   $('#co-meta').textContent = `Empresa #${c.id} · cadastrada em ${fmtDay(c.created_at)}` +
     (c.updated_at !== c.created_at ? ` · alterada em ${fmtDate(c.updated_at)}` : '') +
@@ -114,10 +125,10 @@ function renderCompanyKey(c, fullKey, keyName) {
         <thead><tr><th>Sistema</th><th>Chave</th><th class="num">Consultas</th><th>Último uso</th><th></th></tr></thead>
         <tbody>${keys.map((k) => `<tr><td>${esc(k.name)}</td><td><code>${esc(k.key_prefix)}…</code></td><td class="num">${fmtN(k.hits)}</td>
           <td class="small">${k.last_used_at ? fmtDate(k.last_used_at) : 'nunca usada'}</td>
-          <td><button type="button" data-key-rename="${k.id}">Renomear</button> <button type="button" class="danger" data-key-revoke="${k.id}">Revogar</button></td></tr>`).join('')}</tbody>
+          <td class="platform-only"><button type="button" data-key-rename="${k.id}">Renomear</button> <button type="button" class="danger" data-key-revoke="${k.id}">Revogar</button></td></tr>`).join('')}</tbody>
       </table></div>`
       : '<p class="small muted">Sem chave. As consultas desta empresa só são contadas (e cobradas) quando ela usa uma chave.</p>'}
-    <div class="key-box"><input id="co-key-name" maxlength="60" placeholder="Nome do sistema, ex.: PDV" aria-label="Nome do sistema"> <button type="button" id="co-key-gen">+ Nova chave</button></div>
+    <div class="key-box platform-only"><input id="co-key-name" maxlength="60" placeholder="Nome do sistema, ex.: PDV" aria-label="Nome do sistema"> <button type="button" id="co-key-gen">+ Nova chave</button></div>
     <p id="co-key-msg" class="msg"></p>
     <p class="muted small">Os sistemas do cliente enviam a chave em <code>?chave=</code> ou no header <code>X-Api-Key</code>, por exemplo:<br>
       <code class="wrap">${esc(example)}</code></p>`;
@@ -466,7 +477,7 @@ $('#plan-delete').addEventListener('click', async () => {
 });
 
 // =================================================================== Usuários
-const us = { items: [], modules: {}, current: null };
+const us = { items: [], modules: {}, companyModules: [], companies: [], current: null };
 
 window.onUsersView = loadUsers;
 
@@ -474,14 +485,16 @@ async function loadUsers() {
   const d = await api('GET', '/api/admin/users');
   us.items = d.items;
   us.modules = d.modules;
+  us.companyModules = d.company_modules || [];
+  us.companies = d.companies || [];
   const pending = us.items.filter((u) => u.pending).length;
   $('#us-pending').textContent = pending ? `${pending} cadastro(s) pelo site aguardando aprovação: abra, escolha os módulos, marque "Ativo" e salve.` : '';
   $('#us-pending').classList.toggle('hidden', !pending);
   $('#us-rows').innerHTML = us.items.length ? us.items.map((u) => `<tr class="${u.active || u.pending ? '' : 'muted'}">
     <td>${esc(u.name)}${u.pending ? ' <span class="st st-pendente">aguardando aprovação</span>' : u.active ? '' : ' <span class="small">(inativo)</span>'}${state.user?.id === u.id ? ' <span class="small muted">(você)</span>' : ''}</td>
     <td><code>${esc(u.login)}</code></td>
-    <td class="small">${u.company_name ? esc(u.company_name) : '<span class="muted">—</span>'}</td>
-    <td class="small">${u.is_admin ? '<strong>Administrador</strong>' : u.permissions.map((p) => esc(us.modules[p]?.split(' (')[0] || p)).join(', ') || '<span class="muted">nenhuma</span>'}</td>
+    <td class="small">${u.company_name ? esc(u.company_name) : '<span class="muted">Plataforma</span>'}</td>
+    <td class="small">${u.is_admin ? `<strong>Administrador${u.company_id ? ' da empresa' : ''}</strong>` : u.permissions.map((p) => esc(us.modules[p]?.split(' (')[0] || p)).join(', ') || '<span class="muted">nenhuma</span>'}</td>
     <td class="small muted">${u.last_login_at ? fmtDate(u.last_login_at) : 'nunca'}</td>
     <td><button type="button" data-user="${u.id}">Editar</button></td></tr>`).join('')
     : '<tr><td colspan="6" class="muted small">Nenhum usuário. Crie o primeiro (marque "Administrador" para acesso total).</td></tr>';
@@ -495,8 +508,11 @@ function openUser(u) {
   $('#user-dialog-title').textContent = u ? `Usuário ${u.name}` : 'Novo usuário';
   $('#user-pass-hint').textContent = u ? '(deixe vazio para manter)' : '(mínimo 8 caracteres)';
   f.elements.password.required = !u;
-  $('#user-perms').innerHTML = '<legend>Módulos liberados</legend>' + Object.entries(us.modules).map(([k, label]) =>
-    `<label class="check"><input type="checkbox" value="${k}" ${u?.permissions.includes(k) ? 'checked' : ''}> ${esc(label)}</label>`).join('');
+  // Plataforma escolhe a empresa (vazio = Plataforma); usuário de empresa sempre cadastra na própria
+  $('#user-company').innerHTML = '<option value="">Plataforma (sem empresa)</option>' + us.companies.map((c) =>
+    `<option value="${c.id}">${esc(c.name)}${c.status === 'ativa' ? '' : ` (${esc(c.status)})`}</option>`).join('');
+  $('#user-company').value = u?.company_id ?? '';
+  renderUserPerms(u?.permissions || []);
   if (u) {
     f.elements.name.value = u.name;
     f.elements.login.value = u.login;
@@ -507,6 +523,19 @@ function openUser(u) {
   setMsg('#user-msg', '');
   $('#user-dialog').showModal();
 }
+
+// Usuário de empresa só pode ter os módulos de empresa
+function renderUserPerms(checked) {
+  const inCompany = companyUser() || !!$('#user-company').value;
+  const mods = Object.entries(us.modules).filter(([k]) => !inCompany || us.companyModules.includes(k));
+  $('#user-perms').innerHTML = '<legend>Módulos liberados</legend>' + mods.map(([k, label]) =>
+    `<label class="check"><input type="checkbox" value="${k}" ${checked.includes(k) ? 'checked' : ''}> ${esc(label)}</label>`).join('');
+  $('#user-admin-label').textContent = inCompany ? 'Administrador da empresa (todos os módulos abaixo, só os dados da empresa)' : 'Administrador (acesso a tudo)';
+}
+$('#user-company').addEventListener('change', () => {
+  renderUserPerms([...$('#user-perms').querySelectorAll('input:checked')].map((i) => i.value));
+  syncAdminPerms();
+});
 
 function syncAdminPerms() {
   const admin = $('#user-form').elements.is_admin.checked;
@@ -523,6 +552,7 @@ $('#user-form').addEventListener('submit', async (e) => {
     name: f.name.value, login: f.login.value, is_admin: f.is_admin.checked, active: f.active.checked,
     permissions: [...$('#user-perms').querySelectorAll('input:checked')].map((i) => i.value),
   };
+  if (!companyUser()) body.company_id = $('#user-company').value ? Number($('#user-company').value) : null;
   if (f.password.value) body.password = f.password.value;
   try {
     if (us.current) await api('PUT', `/api/admin/users/${us.current.id}`, body);

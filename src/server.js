@@ -215,10 +215,15 @@ async function getProduct(id, base, { onlyActive = false } = {}) {
 const EMPTY_VALUE = '__vazio__';
 const VALUE_FILTERS = ['brand', 'manufacturer', 'category'];
 
-function buildWhere({ q, onlyActive, ...flags }) {
+// companyId: só os produtos da empresa (Dashboard e Atualização do usuário de empresa)
+const companySql = (companyId) => `EXISTS (SELECT 1 FROM product_companies pc WHERE pc.product_id = p.id AND pc.company_id = ${Number(companyId)})`;
+
+// companyId vem do usuário logado, nunca da URL (não revela o que outra empresa consulta)
+function buildWhere({ q, onlyActive, ...flags }, companyId = null) {
   const where = [];
   const params = [];
   if (onlyActive) where.push('p.active = 1');
+  if (companyId) where.push(companySql(companyId));
   for (const [name, sql] of Object.entries(LIST_FILTERS)) {
     const v = flags[name];
     if (v === '1' || v === 'true' || v === true || v === 1) where.push(sql());
@@ -239,9 +244,12 @@ function buildWhere({ q, onlyActive, ...flags }) {
 }
 
 // Ids de todos os produtos de um filtro. order=requests: mais consultados primeiro (fila de atualização)
-async function productIds(query, order) {
-  const { sqlWhere, params } = buildWhere(query);
-  const orderBy = order === 'requests'
+async function productIds(query, order, companyId = null) {
+  const { sqlWhere, params } = buildWhere(query, companyId);
+  // Usuário de empresa: mais consultados por ela primeiro
+  const orderBy = order === 'requests' && companyId
+    ? `(SELECT COALESCE(MAX(pc.requests), 0) FROM product_companies pc WHERE pc.product_id = p.id AND pc.company_id = ${Number(companyId)}) DESC, p.id`
+    : order === 'requests'
     ? `(SELECT COALESCE(MAX(r.request_count), 0) FROM barcode_requests r WHERE r.product_id = p.id AND r.status = 'pendente') DESC, p.id`
     : 'p.name COLLATE NOCASE, p.id';
   return (await db.prepare(`SELECT p.id FROM products p ${sqlWhere} ORDER BY ${orderBy}`).all(...params)).map((r) => r.id);
@@ -390,6 +398,15 @@ function requestSource(req) {
   return cleanLine(src || req.ip).slice(0, 200);
 }
 
+// Liga o produto à empresa (consulta pela chave da API, ou cadastro/importação de um usuário da empresa).
+// request = conta mais uma consulta da empresa (ordem da fila de pendentes que ela vê).
+async function linkCompany(productId, companyId, request = false) {
+  if (!productId || !companyId) return;
+  await db.prepare(`INSERT INTO product_companies (product_id, company_id, requests) VALUES (?, ?, ?)
+    ON CONFLICT (product_id, company_id) DO UPDATE SET requests = product_companies.requests + excluded.requests, last_at = datetime('now')`)
+    .run(Number(productId), Number(companyId), request ? 1 : 0);
+}
+
 async function noteRequest(code, source) {
   await db.prepare(`UPDATE barcode_requests
     SET request_count = request_count + 1, last_requested_at = datetime('now'),
@@ -434,24 +451,29 @@ async function resolveBarcode(req) {
   const code = req.params.code.trim();
   const source = requestSource(req);
   const bc = await findBarcode(code);
+  const companyId = req.company?.id ?? null;
   if (bc) {
-    if (!bc.active) { await countLookup(source, 'not_found'); return null; }
+    if (!bc.active) { await countLookup(source, 'not_found', companyId); return null; }
     await noteRequest(bc.code, source);
-    await countLookup(source);
+    await linkCompany(bc.product_id, companyId, true);
+    await countLookup(source, null, companyId);
     return bc.product_id;
   }
   const created = AUTO_REGISTER ? await autoRegister(code, source) : null;
-  await countLookup(source, created ? 'created' : 'not_found');
+  await linkCompany(created, companyId, true);
+  await countLookup(source, created ? 'created' : 'not_found', companyId);
   return created;
 }
 
 // Estatística de consultas por origem/dia (alimenta "conexão mais utilizada" no dashboard)
-async function countLookup(source, outcome) {
+// company_id: empresa da chave (o usuário da empresa vê só as conexões dela)
+async function countLookup(source, outcome, companyId = null) {
   const extra = outcome === 'created' ? ', created = lookup_stats.created + 1' : outcome === 'not_found' ? ', not_found = lookup_stats.not_found + 1' : '';
-  await db.prepare(`INSERT INTO lookup_stats (source, day, hits, created, not_found)
-    VALUES (?, date('now', 'localtime'), 1, ?, ?)
-    ON CONFLICT(source, day) DO UPDATE SET hits = lookup_stats.hits + 1, last_at = datetime('now')${extra}`)
-    .run(source || 'desconhecida', outcome === 'created' ? 1 : 0, outcome === 'not_found' ? 1 : 0);
+  await db.prepare(`INSERT INTO lookup_stats (source, day, hits, created, not_found, company_id)
+    VALUES (?, date('now', 'localtime'), 1, ?, ?, ?)
+    ON CONFLICT(source, day) DO UPDATE SET hits = lookup_stats.hits + 1, last_at = datetime('now'),
+      company_id = COALESCE(excluded.company_id, lookup_stats.company_id)${extra}`)
+    .run(source || 'desconhecida', outcome === 'created' ? 1 : 0, outcome === 'not_found' ? 1 : 0, companyId);
 }
 
 // ---------------------------------------------------------------------------
@@ -774,15 +796,19 @@ admin.get('/code/:code', async (req, res) => {
   const hit = await db.prepare(`SELECT product_id FROM barcodes WHERE code IN (${variants.map(() => '?').join(',')})
     ORDER BY code = ? DESC, product_id LIMIT 1`).get(...variants, code);
   if (!hit) return res.json({ found: false, code });
+  await linkCompany(hit.product_id, req.user.company_id); // leu no aplicativo: passa a aparecer para a empresa
   const p = await getProduct(hit.product_id, baseUrl(req));
   p.pending = (await db.prepare("SELECT COUNT(*) AS n FROM barcode_requests WHERE product_id = ? AND status = 'pendente'").get(p.id)).n > 0;
   res.json({ found: true, code, product: p });
 });
 
+// Origem das consultas (nome de outra empresa ou IP): só a Plataforma vê
+const requestsFor = (req, rows) => (req.user.company_id ? rows.map(({ last_source: _hidden, ...r }) => r) : rows);
+
 admin.get('/products/:id', async (req, res) => {
   const p = await getProduct(req.params.id, baseUrl(req));
   if (!p) throw new HttpError(404, 'Produto não encontrado');
-  p.requests = await db.prepare('SELECT * FROM barcode_requests WHERE product_id = ? ORDER BY first_requested_at, code').all(p.id);
+  p.requests = requestsFor(req, await db.prepare('SELECT * FROM barcode_requests WHERE product_id = ? ORDER BY first_requested_at, code').all(p.id));
   p.merges = await mergeHistory(p.id);
   p.pmc = await productPmc(p.id);
   p.competitor_prices = await productCompetitorPrices(p.id);
@@ -892,6 +918,10 @@ admin.post('/merge', async (req, res) => {
         AND uf NOT IN (SELECT uf FROM product_pmc WHERE product_id = ?)`).run(targetId, sid, targetId);
       await db.prepare(`UPDATE product_competitor_prices c SET product_id = ? WHERE c.product_id = ?
         AND NOT EXISTS (SELECT 1 FROM product_competitor_prices t WHERE t.product_id = ? AND t.source_id = c.source_id)`).run(targetId, sid, targetId);
+      await db.prepare(`INSERT INTO product_companies (product_id, company_id, requests, first_at, last_at)
+        SELECT ?, company_id, requests, first_at, last_at FROM product_companies WHERE product_id = ?
+        ON CONFLICT (product_id, company_id) DO UPDATE SET requests = product_companies.requests + excluded.requests,
+          first_at = LEAST(product_companies.first_at, excluded.first_at), last_at = GREATEST(product_companies.last_at, excluded.last_at)`).run(targetId, sid);
       await db.prepare(`UPDATE xml_observations o SET product_id = ? WHERE o.product_id = ?
         AND NOT EXISTS (SELECT 1 FROM xml_observations t WHERE t.product_id = ? AND t.uf = o.uf AND t.emitter = o.emitter)`).run(targetId, sid, targetId);
       if (targetPending) {
@@ -926,7 +956,7 @@ admin.post('/merge', async (req, res) => {
 
   removedFiles.forEach(removeImageFile);
   const p = await getProduct(targetId, base);
-  p.requests = await db.prepare('SELECT * FROM barcode_requests WHERE product_id = ? ORDER BY first_requested_at, code').all(targetId);
+  p.requests = requestsFor(req, await db.prepare('SELECT * FROM barcode_requests WHERE product_id = ? ORDER BY first_requested_at, code').all(targetId));
   p.merges = await mergeHistory(targetId);
   res.json({ merged: sourceIds, product: p });
 });
@@ -947,6 +977,7 @@ admin.post('/products', async (req, res) => {
     if (req.body.barcodes) await replaceBarcodes(newId, req.body.barcodes);
     await saveActives(newId, req.body.dcb);
     await touch(newId, 'data');
+    await linkCompany(newId, req.user.company_id);
     return newId;
   });
   res.status(201).json(await getProduct(id, baseUrl(req)));
@@ -1019,15 +1050,19 @@ admin.post('/products/:id/images', async (req, res, next) => {
 });
 
 // Lista de códigos cadastrados automaticamente, para atualização posterior
+// Usuário de empresa: só os códigos dos produtos da empresa
 admin.get('/pending', async (req, res) => {
   const status = ['pendente', 'atualizado'].includes(req.query.status) ? req.query.status : null;
+  const cid = req.user.company_id;
+  const scope = cid ? companySql(cid).replaceAll('p.id', 'r.product_id') : 'TRUE';
+  const where = [status ? 'r.status = ?' : '', cid ? scope : ''].filter(Boolean);
   const rows = await db.prepare(`
     SELECT r.*, p.name AS product_name FROM barcode_requests r
     LEFT JOIN products p ON p.id = r.product_id
-    ${status ? 'WHERE r.status = ?' : ''}
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
     ORDER BY r.status = 'pendente' DESC, r.request_count DESC, r.last_requested_at DESC, r.code`).all(...(status ? [status] : []));
-  const pendingCount = (await db.prepare("SELECT COUNT(*) AS n FROM barcode_requests WHERE status = 'pendente'").get()).n;
-  res.json({ pending: pendingCount, items: rows });
+  const pendingCount = (await db.prepare(`SELECT COUNT(*) AS n FROM barcode_requests r WHERE r.status = 'pendente' AND ${scope}`).get()).n;
+  res.json({ pending: pendingCount, items: requestsFor(req, rows) });
 });
 
 // Marca o produto como atualizado: tira todos os seus códigos da lista de pendentes
@@ -1072,28 +1107,42 @@ async function dashboardPeriod(query) {
   return await db.prepare(`SELECT date('now', 'localtime', ?) AS "from", ${TODAY} AS "to"`).get(`-${dias - 1} days`);
 }
 
-// Dashboard: indicadores gerais
+// Dashboard: indicadores gerais. Usuário de empresa: só os produtos e as consultas da empresa.
 admin.get('/dashboard', async (req, res) => {
   const period = await dashboardPeriod(req.query);
+  const cid = req.user.company_id;
+  const P = cid ? companySql(cid) : 'TRUE'; // produtos visíveis (alias p)
+  const L = (alias = 'lookup_stats') => (cid ? `${alias}.company_id = ${Number(cid)}` : 'TRUE'); // consultas visíveis
   const n = async (sql, ...params) => (await db.prepare(sql).get(...params)).n;
-  const count = async where => await n(`SELECT COUNT(*) AS n FROM products p WHERE ${where}`);
+  const count = async where => await n(`SELECT COUNT(*) AS n FROM products p WHERE (${where}) AND ${P}`);
   const settings = getSettings();
-  const total = await n('SELECT COUNT(*) AS n FROM products');
-  const barcodes = await n('SELECT COUNT(*) AS n FROM barcodes');
+  const total = await count('TRUE');
+  const barcodes = await n(`SELECT COUNT(*) AS n FROM barcodes b JOIN products p ON p.id = b.product_id WHERE ${P}`);
+  const images = (where) => n(`SELECT COUNT(*) AS n FROM images i JOIN products p ON p.id = i.product_id WHERE ${where} AND ${P}`);
 
   // A coluna "hoje" não depende do período; a ordenação das colunas é feita na tela sobre esta lista
   const sources = (await db.prepare(`
     SELECT s.source, SUM(s.hits) AS hits, SUM(s.created) AS created, SUM(s.not_found) AS not_found,
-           (SELECT COALESCE(SUM(t.hits), 0) FROM lookup_stats t WHERE t.source = s.source AND t.day = ${TODAY}) AS today,
+           (SELECT COALESCE(SUM(t.hits), 0) FROM lookup_stats t WHERE t.source = s.source AND t.day = ${TODAY} AND ${L('t')}) AS today,
            MAX(s.last_at) AS last_at
     FROM lookup_stats s
-    WHERE (?::text IS NULL OR s.day >= ?) AND (?::text IS NULL OR s.day <= ?)
+    WHERE (?::text IS NULL OR s.day >= ?) AND (?::text IS NULL OR s.day <= ?) AND ${L('s')}
     GROUP BY s.source ORDER BY hits DESC, s.source LIMIT 500`).all(period.from, period.from, period.to, period.to))
     .map((s) => ({ ...s, last_at: iso(s.last_at) }));
+
+  const topPending = cid
+    ? `SELECT r.code, pc.requests AS request_count, r.last_requested_at, r.product_id, p.name
+       FROM barcode_requests r JOIN products p ON p.id = r.product_id
+       JOIN product_companies pc ON pc.product_id = p.id AND pc.company_id = ${Number(cid)}
+       WHERE r.status = 'pendente' ORDER BY pc.requests DESC, r.last_requested_at DESC, r.code LIMIT 8`
+    : `SELECT r.code, r.request_count, r.last_source, r.last_requested_at, r.product_id, p.name
+       FROM barcode_requests r JOIN products p ON p.id = r.product_id
+       WHERE r.status = 'pendente' ORDER BY r.request_count DESC, r.last_requested_at DESC, r.code LIMIT 8`;
 
   res.json({
     generated_at: new Date().toISOString(),
     settings,
+    scope: cid ? { company_id: cid, company_name: req.user.company_name } : null,
     products: {
       total,
       active: await count('p.active = 1'),
@@ -1110,26 +1159,26 @@ admin.get('/dashboard', async (req, res) => {
     },
     barcodes: { total: barcodes, per_product: total ? +(barcodes / total).toFixed(2) : 0 },
     images: {
-      total: await n('SELECT COUNT(*) AS n FROM images WHERE is_placeholder = 0 AND is_ai = 0'),
-      ai: await n('SELECT COUNT(*) AS n FROM images WHERE is_ai = 1'),
-      placeholders: await n('SELECT COUNT(*) AS n FROM products p WHERE NOT EXISTS (SELECT 1 FROM images i WHERE i.product_id = p.id)'),
+      total: await images('i.is_placeholder = 0 AND i.is_ai = 0'),
+      ai: await images('i.is_ai = 1'),
+      placeholders: await count('NOT EXISTS (SELECT 1 FROM images i WHERE i.product_id = p.id)'),
     },
-    pending_requests: await n("SELECT COALESCE(SUM(request_count), 0) AS n FROM barcode_requests WHERE status = 'pendente'"),
-    merges: await n('SELECT COUNT(*) AS n FROM merges'),
+    pending_requests: cid
+      ? await n(`SELECT COALESCE(SUM(pc.requests), 0) AS n FROM product_companies pc WHERE pc.company_id = ?
+          AND EXISTS (SELECT 1 FROM barcode_requests r WHERE r.product_id = pc.product_id AND r.status = 'pendente')`, cid)
+      : await n("SELECT COALESCE(SUM(request_count), 0) AS n FROM barcode_requests WHERE status = 'pendente'"),
+    merges: await n(`SELECT COUNT(*) AS n FROM merges m WHERE ${cid ? `EXISTS (SELECT 1 FROM product_companies pc WHERE pc.product_id = m.target_id AND pc.company_id = ${Number(cid)})` : 'TRUE'}`),
     lookups: {
-      today: await n(`SELECT COALESCE(SUM(hits), 0) AS n FROM lookup_stats WHERE day = ${TODAY}`),
-      total: await n('SELECT COALESCE(SUM(hits), 0) AS n FROM lookup_stats'),
-      sources_today: await n(`SELECT COUNT(DISTINCT source) AS n FROM lookup_stats WHERE day = ${TODAY}`),
+      today: await n(`SELECT COALESCE(SUM(hits), 0) AS n FROM lookup_stats WHERE day = ${TODAY} AND ${L()}`),
+      total: await n(`SELECT COALESCE(SUM(hits), 0) AS n FROM lookup_stats WHERE ${L()}`),
+      sources_today: await n(`SELECT COUNT(DISTINCT source) AS n FROM lookup_stats WHERE day = ${TODAY} AND ${L()}`),
       top_source: sources[0] || null,
       sources,
       period,
     },
-    top_pending: (await db.prepare(`
-      SELECT r.code, r.request_count, r.last_source, r.last_requested_at, r.product_id, p.name
-      FROM barcode_requests r JOIN products p ON p.id = r.product_id
-      WHERE r.status = 'pendente' ORDER BY r.request_count DESC, r.last_requested_at DESC, r.code LIMIT 8`).all())
-      .map((r) => ({ ...r, last_requested_at: iso(r.last_requested_at) })),
-    recent_updates: (await db.prepare(`SELECT id, name, updated_at, created_at FROM products ORDER BY updated_at DESC, id DESC LIMIT 8`).all())
+    top_pending: (await db.prepare(topPending).all())
+      .map((r) => ({ ...r, last_source: cid ? req.user.company_name || '' : r.last_source, last_requested_at: iso(r.last_requested_at) })),
+    recent_updates: (await db.prepare(`SELECT p.id, p.name, p.updated_at, p.created_at FROM products p WHERE ${P} ORDER BY p.updated_at DESC, p.id DESC LIMIT 8`).all())
       .map((r) => ({ ...r, updated_at: iso(r.updated_at), created_at: iso(r.created_at) })),
   });
 });
@@ -1441,9 +1490,10 @@ admin.get('/lookup/:code', async (req, res, next) => {
 });
 
 // Ids de produtos de um filtro (fila de atualização / "selecionar todos")
+// Fila da Atualização (painel e aplicativo): o usuário de empresa só recebe os produtos da empresa
 admin.get('/product-ids', async (req, res) => {
   const { order, ...query } = req.query;
-  res.json({ ids: await productIds(query, order) });
+  res.json({ ids: await productIds(query, order, req.user.company_id) });
 });
 
 // ---- Importação de planilha -------------------------------------------------
@@ -1544,7 +1594,7 @@ async function planImport(rows, opts) {
 
 const countActions = (plan) => plan.reduce((acc, p) => ({ ...acc, [p.action]: (acc[p.action] || 0) + 1 }), {});
 
-async function applyImport(plan, opts) {
+async function applyImport(plan, opts, companyId = null) {
   const summary = { created: 0, updated: 0, unchanged: 0, skipped: 0, errors: 0, resolved: 0, images: 0, image_errors: 0 };
   const imageJobs = [];
   const imageErrors = [];
@@ -1566,6 +1616,7 @@ async function applyImport(plan, opts) {
         summary.updated++;
       }
       for (const code of it.add_barcodes) await insertBarcode(pid, { ...it.codes.find((c) => c.code === code), note: 'importação' });
+      await linkCompany(pid, companyId);
       if (opts.resolve_pending && (await resolvePending(pid))) summary.resolved++;
       if (opts.download_images && it.images.length) imageJobs.push({ pid, line: it.line, urls: it.images });
       it.product_id = pid;
@@ -1592,7 +1643,7 @@ mountTaxImport(admin, sheetUpload, { applyFields });
 mountPmcImport(admin, sheetUpload);
 mountCompetitorPrices(admin, { applyFields, AUTO_NAME });
 mountNbs(admin, sheetUpload);
-mountNfceImport(admin, { applyFields, autoRegister, findBarcode, insertBarcode, AUTO_NAME });
+mountNfceImport(admin, { applyFields, autoRegister, findBarcode, insertBarcode, linkCompany, AUTO_NAME });
 
 admin.post('/import/preview', sheetUpload.single('file'), async (req, res, next) => {
   try {
@@ -1622,7 +1673,7 @@ admin.post('/import/apply', async (req, res, next) => {
     if (rows.length > MAX_IMPORT_ROWS) throw new HttpError(400, `Máximo de ${MAX_IMPORT_ROWS} linhas por importação`);
     const opts = importOptions(req.body.options);
     const plan = await planImport(rows, opts);
-    const { summary, imageErrors } = await applyImport(plan, opts);
+    const { summary, imageErrors } = await applyImport(plan, opts, req.user.company_id);
     res.json({
       summary,
       errors: plan.filter((p) => p.action === 'error').map((p) => ({ line: p.line, error: p.error })),

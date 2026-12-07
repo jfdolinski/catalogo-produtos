@@ -172,6 +172,71 @@ try {
   ok('empresa com fatura não exclui', (await api('DELETE', `/api/admin/companies/${co.b.id}`)).s === 409);
   ok('conexão com nome da empresa', (await api('GET', '/api/admin/dashboard')).b.lookups.sources.some((s) => s.source === 'Empresa Teste SA'));
 
+  // ---- Usuário de empresa: Dashboard e Atualização só com o que a empresa trouxe; o que altera vale para todos
+  const coB = await api('POST', '/api/admin/companies', { cnpj: '11222333000181', razao_social: 'Outra Empresa Ltda' });
+  const keyB = (await api('POST', `/api/admin/companies/${coB.b.id}/api-keys`, { name: 'PDV' })).b.api_key;
+  const codeB = gtin('789100000119');
+  const autoB = await (await fetch(`${base}/api/v1/barcodes/${codeB}?chave=${keyB}`)).json(); // a outra empresa cadastra um produto
+  const loginAs = async (login) => (await (await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login, password: pwd }) })).json()).token;
+  const asUser = (tok) => async (method, url, body) => {
+    const r = await fetch(base + url, { method, headers: { Authorization: `Bearer ${tok}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { s: r.status, b: r.status === 204 ? null : await r.json().catch(() => null) };
+  };
+  const ana = await api('POST', '/api/admin/users', { name: 'Ana', login: 'ana.empresa', password: pwd, is_admin: true, company_id: co.b.id });
+  ok('Plataforma cadastra usuário na empresa', ana.s === 201 && ana.b.company_id === co.b.id && ana.b.company_name === 'Empresa Teste SA', ana.b);
+  ok('empresa inexistente recusada', (await api('POST', '/api/admin/users', { name: 'X', login: 'x.y', password: pwd, company_id: 999999 })).s === 400);
+  const asAna = asUser(await loginAs('ana.empresa'));
+  const me = (await asAna('GET', '/api/admin/check')).b.user;
+  ok('administrador da empresa: só os módulos de empresa', me.company_id === co.b.id && !me.platform
+    && [...me.permissions].sort().join() === 'atualizacao,dashboard,empresas,produtos,usuarios', me);
+  const dashA = (await asAna('GET', '/api/admin/dashboard')).b;
+  ok('dashboard da empresa: só os produtos dela', dashA.products.total === 1 && dashA.scope?.company_id === co.b.id, dashA.products);
+  ok('dashboard da empresa: só as conexões dela', dashA.lookups.sources.length > 0 && dashA.lookups.sources.every((s) => s.source === 'Empresa Teste SA'), dashA.lookups.sources);
+  const allTotal = (await api('GET', '/api/admin/summary')).b.total;
+  ok('Plataforma continua vendo tudo', allTotal > 1 && (await api('GET', '/api/admin/dashboard')).b.products.total === allTotal, allTotal);
+  ok('fila da empresa: só os produtos dela', JSON.stringify((await asAna('GET', '/api/admin/product-ids')).b.ids) === JSON.stringify([p1.b.id]));
+  ok('pendentes da outra empresa não aparecem', (await asAna('GET', '/api/admin/product-ids?pending=1&order=requests')).b.ids.length === 0
+    && (await asAna('GET', '/api/admin/pending')).b.items.length === 0);
+  const asB = asUser(await (async () => {
+    await api('POST', '/api/admin/users', { name: 'Beto', login: 'beto.outra', password: pwd, permissions: ['atualizacao', 'parametros'], company_id: coB.b.id });
+    return loginAs('beto.outra');
+  })());
+  ok('a outra empresa vê o pendente dela', JSON.stringify((await asB('GET', '/api/admin/product-ids?pending=1&order=requests')).b.ids) === JSON.stringify([autoB.id]));
+  ok('módulo da Plataforma não vale para usuário de empresa', (await asB('GET', '/api/admin/settings')).s === 403);
+  const anaProd = await asAna('POST', '/api/admin/products', { name: 'Produto da Ana' });
+  ok('cadastro da empresa entra na fila dela', anaProd.s === 201 && (await asAna('GET', '/api/admin/product-ids')).b.ids.includes(anaProd.b.id));
+  const edited = await asAna('PUT', `/api/admin/products/${autoB.id}`, { name: 'Nome Dado Pela Ana' });
+  ok('alteração da empresa vale para todos', edited.s === 200 && (await api('GET', `/api/admin/products/${autoB.id}`)).b.name === 'Nome Dado Pela Ana');
+  ok('origem das consultas escondida da empresa', (await asAna('GET', `/api/admin/products/${autoB.id}`)).b.requests.every((r) => !('last_source' in r))
+    && (await api('GET', `/api/admin/products/${autoB.id}`)).b.requests[0].last_source === 'Outra Empresa Ltda');
+  ok('mesclagem leva a empresa junto', (await api('POST', '/api/admin/merge', { ids: [anaProd.b.id, autoB.id] })).s === 200
+    && (await asB('GET', '/api/admin/product-ids')).b.ids.includes(anaProd.b.id));
+  for (const [m, url, why] of [['GET', '/api/admin/settings', 'parâmetros'], ['GET', '/api/admin/plans', 'planos'], ['GET', '/api/admin/billing', 'cobrança'],
+    ['GET', `/api/admin/invoices/${inv.id}`, 'fatura'], ['GET', '/api/admin/app-audit', 'auditoria'], ['GET', '/api/admin/text-cleanup', 'limpeza'],
+    ['PUT', `/api/admin/companies/${co.b.id}`, 'alterar a própria empresa'], ['POST', `/api/admin/companies/${co.b.id}/api-keys`, 'criar chave'], ['GET', '/api/admin/cnpj/33000167000101', 'CNPJ']]) {
+    ok(`empresa sem acesso: ${why}`, (await asAna(m, url, m === 'GET' ? undefined : { name: 'x' })).s === 403);
+  }
+  const coList = (await asAna('GET', '/api/admin/companies')).b.items;
+  ok('empresa vê só a própria empresa', coList.length === 1 && coList[0].id === co.b.id && (await asAna('GET', `/api/admin/companies/${co.b.id}`)).s === 200);
+  ok('empresa não abre outra empresa', (await asAna('GET', `/api/admin/companies/${coB.b.id}`)).s === 404);
+  const usA = (await asAna('GET', '/api/admin/users')).b;
+  ok('empresa vê só os próprios usuários', usA.items.length === 1 && usA.items[0].login === 'ana.empresa' && usA.companies.length === 0 && !('parametros' in usA.modules), usA.items.map((x) => x.login));
+  const carla = await asAna('POST', '/api/admin/users', { name: 'Carla', login: 'carla.empresa', password: pwd, permissions: ['atualizacao', 'ncm'], company_id: coB.b.id });
+  ok('empresa cadastra só na própria empresa e com módulos de empresa', carla.s === 201 && carla.b.company_id === co.b.id && carla.b.permissions.join() === 'atualizacao', carla.b);
+  const maria = (await api('GET', '/api/admin/users')).b.items.find((x) => x.login === 'maria.silva');
+  ok('empresa não altera usuário de fora', (await asAna('PUT', `/api/admin/users/${maria.id}`, { name: 'X' })).s === 404
+    && (await asAna('DELETE', `/api/admin/users/${maria.id}`)).s === 404 && (await asAna('GET', `/api/admin/users/${maria.id}/devices`)).s === 404);
+  ok('não troca a própria empresa', (await asAna('PUT', `/api/admin/users/${ana.b.id}`, { company_id: null })).b?.company_id === co.b.id);
+  ok('empresa com usuários não exclui', (await api('DELETE', `/api/admin/companies/${coB.b.id}`)).s === 409);
+  const moved = await api('PUT', `/api/admin/users/${carla.b.id}`, { company_id: null });
+  ok('Plataforma passa usuário para a Plataforma', moved.s === 200 && moved.b.company_id === null, moved.b);
+  for (const login of ['ana.empresa', 'beto.outra', 'carla.empresa']) {
+    const x = (await api('GET', '/api/admin/users')).b.items.find((y) => y.login === login);
+    await api('DELETE', `/api/admin/users/${x.id}`);
+  }
+  await api('DELETE', `/api/admin/products/${anaProd.b.id}`);
+  ok('empresa sem usuários exclui', (await api('DELETE', `/api/admin/companies/${coB.b.id}`)).s === 204);
+
   // ---- NCM, regras e tributação
   const ncm = await api('POST', '/api/admin/ncm', { code: '30049069', description: 'Medicamentos', cst_pis: '01', pis_rate: '1,65' });
   ok('cria NCM', ncm.s === 201 && ncm.b.cst_pis === '01' && ncm.b.products === 1, ncm.b);

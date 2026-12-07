@@ -1,7 +1,7 @@
 // Módulos de gestão: usuários, empresas (cadastro por CNPJ), planos, consumo da API e faturas.
 import crypto from 'node:crypto';
 import { db, getSecret, tx } from './db.js';
-import { MODULES, hashPassword, publicUser, sha256 } from './auth.js';
+import { COMPANY_MODULES, hashPassword, modulesFor, publicUser, sha256 } from './auth.js';
 import { lookupCnpj, validCnpj, onlyDigits, formatCnpj } from './cnpj.js';
 
 export class HttpError extends Error {
@@ -83,7 +83,25 @@ export function mountBusiness(admin) {
     pending: !!u.signup_at && !u.active && !u.last_login_at,
   });
 
-  admin.get('/me', (req, res) => res.json({ user: req.user, modules: MODULES }));
+  admin.get('/me', (req, res) => res.json({ user: req.user, modules: modulesFor(req.user.company_id) }));
+
+  // Usuário de empresa só enxerga e altera os usuários da própria empresa; a Plataforma (sem empresa) vê todos
+  const scopeOf = (req) => req.user.company_id || null;
+  async function userFor(req, id) {
+    const u = await db.prepare('SELECT id, company_id FROM users WHERE id = ?').get(id);
+    if (!u || (scopeOf(req) && Number(u.company_id) !== scopeOf(req))) throw new HttpError(404, 'Usuário não encontrado');
+    return u;
+  }
+  // Empresa do usuário: a do usuário de empresa que está cadastrando, ou a escolhida pela Plataforma (vazio = Plataforma)
+  async function companyFor(req, current) {
+    if (scopeOf(req)) return scopeOf(req);
+    const v = req.body?.company_id;
+    if (v === undefined) return current;
+    if (v === null || v === '' || v === 0 || v === '0') return null;
+    const id = Number(v);
+    if (!Number.isInteger(id) || !(await db.prepare('SELECT 1 FROM companies WHERE id = ?').get(id))) throw new HttpError(400, 'Empresa não encontrada');
+    return id;
+  }
 
   admin.put('/me/password', async (req, res) => {
     if (req.user.master) throw new HttpError(400, 'O acesso por token não tem senha; entre com um usuário');
@@ -93,13 +111,18 @@ export function mountBusiness(admin) {
     res.json({ ok: true });
   });
 
-  admin.get('/users', async (_req, res) => {
+  admin.get('/users', async (req, res) => {
+    const scope = scopeOf(req);
     // Cadastros aguardando aprovação primeiro
-    res.json({ modules: MODULES, items: (await db.prepare(`SELECT ${USER_FIELDS} FROM users
-      ORDER BY (signup_at IS NOT NULL AND active = 0 AND last_login_at IS NULL) DESC, name COLLATE NOCASE, id`).all()).map(userOut) });
+    const items = (await db.prepare(`SELECT ${USER_FIELDS} FROM users ${scope ? 'WHERE company_id = ?' : ''}
+      ORDER BY (signup_at IS NOT NULL AND active = 0 AND last_login_at IS NULL) DESC, name COLLATE NOCASE, id`).all(...(scope ? [scope] : []))).map(userOut);
+    // A Plataforma escolhe a empresa de cada usuário; a empresa só cadastra na própria
+    const companies = scope ? [] : await db.prepare(`SELECT id, COALESCE(NULLIF(nome_fantasia, ''), razao_social) AS name, status FROM companies
+      ORDER BY status = 'cancelada', COALESCE(NULLIF(nome_fantasia, ''), razao_social) COLLATE NOCASE, id`).all();
+    res.json({ modules: modulesFor(scope), company_modules: COMPANY_MODULES, companies, items });
   });
 
-  function cleanUser(b, isNew) {
+  function cleanUser(b, isNew, companyId) {
     const out = {};
     if (b.name !== undefined) out.name = str(b.name, 120);
     if (b.login !== undefined) out.login = str(b.login, 60).toLowerCase();
@@ -108,7 +131,8 @@ export function mountBusiness(admin) {
     if ('login' in out && !/^[a-z0-9._@-]{3,60}$/.test(out.login)) throw new HttpError(400, 'Login: use de 3 a 60 letras, números, ponto, hífen ou @');
     if (b.permissions !== undefined) {
       if (!Array.isArray(b.permissions)) throw new HttpError(400, 'permissions deve ser uma lista');
-      out.permissions = JSON.stringify([...new Set(b.permissions.filter((p) => p in MODULES))]);
+      const mods = modulesFor(companyId);
+      out.permissions = JSON.stringify([...new Set(b.permissions.filter((p) => p in mods))]);
     }
     if (b.is_admin !== undefined) out.is_admin = b.is_admin ? 1 : 0;
     if (b.active !== undefined) out.active = b.active ? 1 : 0;
@@ -122,7 +146,9 @@ export function mountBusiness(admin) {
   const loginTaken = async (login, id) => await db.prepare('SELECT 1 FROM users WHERE login = ? AND id <> ?').get(login, id ?? -1);
 
   admin.post('/users', async (req, res) => {
-    const data = cleanUser(req.body, true);
+    const companyId = await companyFor(req, null);
+    const data = cleanUser(req.body, true, companyId);
+    data.company_id = companyId;
     if (await loginTaken(data.login)) throw new HttpError(409, `O login ${data.login} já existe`);
     const cols = Object.keys(data);
     const id = (await db.prepare(`INSERT INTO users (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...Object.values(data))).lastInsertRowid;
@@ -131,8 +157,13 @@ export function mountBusiness(admin) {
 
   admin.put('/users/:id', async (req, res) => {
     const id = Number(req.params.id);
-    if (!(await db.prepare('SELECT 1 FROM users WHERE id = ?').get(id))) throw new HttpError(404, 'Usuário não encontrado');
-    const data = cleanUser(req.body, false);
+    const current = await userFor(req, id);
+    const companyId = await companyFor(req, current.company_id ?? null);
+    const data = cleanUser(req.body, false, companyId);
+    if (companyId !== (current.company_id ?? null)) {
+      if (id === req.user.id) throw new HttpError(400, 'Você não pode trocar a empresa do seu próprio usuário');
+      data.company_id = companyId;
+    }
     if (data.login && (await loginTaken(data.login, id))) throw new HttpError(409, `O login ${data.login} já existe`);
     if (id === req.user.id && (data.active === 0 || data.is_admin === 0)) {
       throw new HttpError(400, 'Você não pode desativar nem tirar o administrador do seu próprio usuário');
@@ -149,6 +180,7 @@ export function mountBusiness(admin) {
   admin.delete('/users/:id', async (req, res) => {
     const id = Number(req.params.id);
     if (id === req.user.id) throw new HttpError(400, 'Você não pode excluir o próprio usuário');
+    await userFor(req, id);
     if (!(await db.prepare('DELETE FROM users WHERE id = ?').run(id)).changes) throw new HttpError(404, 'Usuário não encontrado');
     res.status(204).end();
   });
@@ -291,12 +323,14 @@ export function mountBusiness(admin) {
       params.push(like, like, `%${onlyDigits(q) || q}%`, like);
     }
     if (STATUSES.includes(req.query.status)) { where.push('status = ?'); params.push(req.query.status); }
+    if (scopeOf(req)) { where.push('id = ?'); params.push(scopeOf(req)); } // usuário de empresa: só a própria
     const rows = await db.prepare(`SELECT * FROM companies ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
       ORDER BY status = 'ativa' DESC, COALESCE(NULLIF(nome_fantasia, ''), razao_social) COLLATE NOCASE, id`).all(...params);
     res.json({ items: await Promise.all(rows.map(companyOut)) });
   });
 
   admin.get('/companies/:id', async (req, res) => {
+    if (scopeOf(req) && Number(req.params.id) !== scopeOf(req)) throw new HttpError(404, 'Empresa não encontrada');
     const c = await companyOut(await getCompany(req.params.id));
     // Consumo dos últimos 12 meses e faturas
     c.usage_months = await db.prepare(`SELECT substr(day, 1, 7) AS period, SUM(hits) AS hits FROM company_usage
@@ -330,6 +364,10 @@ export function mountBusiness(admin) {
     const id = (await getCompany(req.params.id)).id;
     if (await db.prepare('SELECT 1 FROM invoices WHERE company_id = ?').get(id)) {
       throw new HttpError(409, 'A empresa tem faturas; para manter o histórico, mude a situação para "cancelada"');
+    }
+    // Sem isto os usuários dela virariam usuários da Plataforma (company_id ON DELETE SET NULL)
+    if (await db.prepare('SELECT 1 FROM users WHERE company_id = ?').get(id)) {
+      throw new HttpError(409, 'A empresa tem usuários; exclua-os ou passe-os para outra empresa antes, ou mude a situação para "cancelada"');
     }
     await db.prepare('DELETE FROM companies WHERE id = ?').run(id);
     res.status(204).end();

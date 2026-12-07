@@ -502,8 +502,8 @@ async function previewOf(job, plan) {
 
 // ---- Gravação -------------------------------------------------------------------
 
-async function applyPlan(job, plan, deps, userName) {
-  const { applyFields, autoRegister, findBarcode, insertBarcode } = deps;
+async function applyPlan(job, plan, deps, userName, companyId = null) {
+  const { applyFields, autoRegister, findBarcode, insertBarcode, linkCompany } = deps;
   const ids = new Map();
   const realId = (key) => (typeof key === 'number' ? key : ids.get(key) ?? null);
   const done = { products_created: 0, products_updated: 0, rules: 0, exceptions: 0, barcodes: 0 };
@@ -533,6 +533,7 @@ async function applyPlan(job, plan, deps, userName) {
   await inChunks(plan.products, async p => {
     const id = p.create ? ids.get(p.key) : p.id;
     if (!id) return;
+    await linkCompany?.(id, companyId); // notas importadas por usuário de empresa: os produtos passam a ser dela
     for (const code of p.codes) {
       if (await findBarcode(code)) continue;
       const a = analyzeBarcode(code);
@@ -691,7 +692,7 @@ export function mountNfceImport(admin, deps) {
       try {
         // O plano é refeito para refletir o que mudou no cadastro desde a prévia
         j.plan = await buildPlan(j.lines, j.options, deps);
-        j.result = await applyPlan(j, j.plan, deps, req.user?.name ?? '');
+        j.result = await applyPlan(j, j.plan, deps, req.user?.name ?? '', req.user?.company_id ?? null);
         j.status = 'done';
       } catch (e) {
         j.status = 'error';

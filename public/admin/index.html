@@ -95,13 +95,13 @@
           <h1>Empresas</h1>
           <div class="muted small">Clientes que usam o catálogo. Digite o CNPJ para buscar os dados automaticamente.</div>
         </div>
-        <button type="button" id="co-new" class="primary">+ Nova empresa</button>
+        <button type="button" id="co-new" class="primary platform-only">+ Nova empresa</button>
       </div>
       <div class="co-layout">
         <div class="panel co-list-panel">
           <div class="co-filters">
             <input id="co-search" type="search" placeholder="Buscar por nome, CNPJ ou cidade">
-            <select id="co-status">
+            <select id="co-status" class="platform-only">
               <option value="">Todas</option>
               <option value="ativa">Ativas</option>
               <option value="pendente">Pendentes (cadastro pelo site)</option>
@@ -120,8 +120,8 @@
                 <div id="co-meta" class="muted small"></div>
               </div>
               <div class="actions">
-                <button type="button" id="co-delete" class="danger">Excluir</button>
-                <button class="primary">Salvar</button>
+                <button type="button" id="co-delete" class="danger platform-only">Excluir</button>
+                <button class="primary platform-only">Salvar</button>
               </div>
             </div>
             <p id="co-msg" class="msg"></p>
@@ -130,7 +130,7 @@
               <label>CNPJ *
                 <input name="cnpj" id="co-cnpj" placeholder="00.000.000/0000-00" inputmode="numeric" maxlength="18" required>
               </label>
-              <button type="button" id="co-fetch">🔎 Buscar dados</button>
+              <button type="button" id="co-fetch" class="platform-only">🔎 Buscar dados</button>
               <a id="co-sintegra" href="http://www.sintegra.gov.br/" target="_blank" rel="noopener" class="small">Abrir Sintegra (IE) ↗</a>
             </div>
             <p id="co-fetch-msg" class="muted small"></p>
@@ -1460,7 +1460,11 @@
         <label>Login *<input name="login" required autocomplete="off"></label>
         <label>Senha <span id="user-pass-hint" class="muted small"></span><input name="password" type="password" autocomplete="new-password" minlength="8"></label>
       </div>
-      <label class="check"><input type="checkbox" name="is_admin"> Administrador (acesso a tudo)</label>
+      <label class="platform-only">Empresa
+        <select name="company_id" id="user-company"></select>
+        <span class="muted small">Plataforma: vê e administra tudo. Empresa: o Dashboard e a Atualização mostram só os produtos dela; o que for alterado vale para todas.</span>
+      </label>
+      <label class="check"><input type="checkbox" name="is_admin"> <span id="user-admin-label">Administrador (acesso a tudo)</span></label>
       <label class="check"><input type="checkbox" name="active" checked> Ativo</label>
       <fieldset id="user-perms" class="perms">
         <legend>Módulos liberados</legend>

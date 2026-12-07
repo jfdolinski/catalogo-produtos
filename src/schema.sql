@@ -553,3 +553,29 @@ CREATE TABLE IF NOT EXISTS product_competitor_prices (
   created_at   text NOT NULL DEFAULT sqlite_datetime('now'),
   UNIQUE (product_id, source_id)
 );
+
+-- Empresa de cada produto: quem o consultou pela chave da API ou o cadastrou pelo painel/aplicativo.
+-- O cadastro é um só (a atualização vale para todas); isto só decide o que o Dashboard e a Atualização
+-- mostram ao usuário de uma empresa. requests = consultas dessa empresa (ordem da fila de pendentes).
+CREATE TABLE IF NOT EXISTS product_companies (
+  product_id integer NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  company_id integer NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  requests   integer NOT NULL DEFAULT 0,
+  first_at   text NOT NULL DEFAULT sqlite_datetime('now'),
+  last_at    text NOT NULL DEFAULT sqlite_datetime('now'),
+  PRIMARY KEY (product_id, company_id)
+);
+CREATE INDEX IF NOT EXISTS idx_product_companies_company ON product_companies (company_id, product_id);
+ALTER TABLE lookup_stats ADD COLUMN IF NOT EXISTS company_id integer REFERENCES companies(id) ON DELETE SET NULL;
+
+-- Histórico (uma vez, enquanto a tabela estiver vazia): a origem gravada era o nome da empresa da chave.
+-- Aproximado: só a última empresa que consultou cada código fica ligada.
+INSERT INTO product_companies (product_id, company_id, requests, first_at, last_at)
+SELECT r.product_id, c.id, SUM(r.request_count), MIN(r.first_requested_at), MAX(r.last_requested_at)
+FROM barcode_requests r JOIN companies c ON r.last_source = left(COALESCE(NULLIF(c.nome_fantasia, ''), c.razao_social), 200)
+WHERE r.product_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM product_companies)
+GROUP BY r.product_id, c.id
+ON CONFLICT DO NOTHING;
+UPDATE lookup_stats s SET company_id = c.id FROM companies c
+WHERE s.company_id IS NULL AND s.source = left(COALESCE(NULLIF(c.nome_fantasia, ''), c.razao_social), 200)
+  AND NOT EXISTS (SELECT 1 FROM lookup_stats t WHERE t.company_id IS NOT NULL);

@@ -18,6 +18,11 @@ export const MODULES = {
   usuarios: 'Usuários e permissões',
 };
 
+// Usuário de empresa (users.company_id preenchido) só pode ter estes módulos; "administrador" da empresa = todos eles.
+// Parâmetros, NCM, DCB, cobrança e as demais empresas ficam com os usuários da Plataforma (sem empresa).
+export const COMPANY_MODULES = ['dashboard', 'produtos', 'atualizacao', 'empresas', 'usuarios'];
+export const modulesFor = (companyId) => (companyId ? Object.fromEntries(COMPANY_MODULES.map((k) => [k, MODULES[k]])) : MODULES);
+
 const SESSION_DAYS = 30;
 export const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 
@@ -45,9 +50,13 @@ export async function createSession(userId) {
 export const endSession = async token => await db.run('DELETE FROM sessions WHERE token_hash = ?', sha256(token));
 
 export function publicUser(u) {
-  const perms = u.is_admin ? Object.keys(MODULES) : JSON.parse(u.permissions || '[]').filter((p) => p in MODULES);
+  const companyId = u.company_id ? Number(u.company_id) : null;
+  const mods = modulesFor(companyId);
+  const perms = u.is_admin ? Object.keys(mods) : JSON.parse(u.permissions || '[]').filter((p) => p in mods);
   return { id: u.id, name: u.name, login: u.login, is_admin: !!u.is_admin, active: !!u.active, permissions: perms,
     master: !!u.master, created_at: u.created_at, last_login_at: u.last_login_at,
+    // Sem empresa = Plataforma (vê e administra tudo); com empresa = vê os dados da empresa
+    company_id: companyId, company_name: companyId ? (u.company_name ?? null) : null, platform: !companyId,
     // Ponto do link do Menor Preço: cidade da empresa do usuário (Curitiba se não houver)
     price_local: priceLocal(u.company_city, u.company_uf) };
 }
@@ -82,7 +91,7 @@ export async function authenticate(token) {
 }
 
 // Permissões exigidas por rota de /api/admin (a primeira regra que casar vale; null = qualquer usuário logado).
-// Sem regra: só administrador.
+// Sem regra: só administrador da Plataforma.
 const RULES = [
   [null, /^\/(check|me)(\/|$)/, null],
   [null, /^\/dashboard$/, ['dashboard']],
@@ -106,8 +115,16 @@ const RULES = [
   [null, /^\/(products|barcodes|images|pending|product-ids|code|field-values)(\/|$)/, ['produtos', 'atualizacao']],
 ];
 
+// Só da Plataforma, mesmo para o administrador de uma empresa (o usuário de empresa vê a própria empresa, sem alterar)
+const PLATFORM_ONLY = [
+  [null, /^\/(settings|text-cleanup|app-audit|cnpj|plans|invoices|billing)(\/|$)/],
+  ['POST', /^\/companies(\/|$)/], ['PUT', /^\/companies(\/|$)/], ['DELETE', /^\/companies(\/|$)/],
+];
+
 export function allowed(user, method, path) {
-  if (user.is_admin) return true;
+  if (user.company_id) {
+    if (PLATFORM_ONLY.some(([m, re]) => (!m || m === method) && re.test(path))) return false;
+  } else if (user.is_admin) return true;
   for (const [m, re, perms] of RULES) {
     if (m && m !== method) continue;
     if (!re.test(path)) continue;

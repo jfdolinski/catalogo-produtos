@@ -32,6 +32,7 @@ export function priceLocal(city, uf) {
   return m ? { local: geohash(m.lat, m.lon), city: m.nome } : { local: PRICE_LOCAL_DEFAULT, city: DEFAULT_CITY };
 }
 
-// Colunas a juntar no SELECT de users (alias u) para o publicUser calcular o ponto
-export const COMPANY_CITY_COLS = `(SELECT c.municipio FROM companies c WHERE c.id = u.company_id) AS company_city,
+// Colunas a juntar no SELECT de users (alias u) para o publicUser: nome da empresa e cidade (ponto do mapa)
+export const COMPANY_CITY_COLS = `(SELECT COALESCE(NULLIF(c.nome_fantasia, ''), c.razao_social) FROM companies c WHERE c.id = u.company_id) AS company_name,
+  (SELECT c.municipio FROM companies c WHERE c.id = u.company_id) AS company_city,
   (SELECT c.uf FROM companies c WHERE c.id = u.company_id) AS company_uf`;

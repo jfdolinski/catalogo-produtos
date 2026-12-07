@@ -75,11 +75,19 @@ export function mountAppDevices(app, admin, baseUrl) {
   });
 
   // Administração de usuários: ver e desvincular os celulares de qualquer usuário
+  // Usuário de empresa só mexe nos aparelhos dos usuários da própria empresa
+  async function sameCompany(req) {
+    if (!req.user.company_id) return;
+    const u = await db.get('SELECT company_id FROM users WHERE id = ?', Number(req.params.id));
+    if (!u || Number(u.company_id) !== req.user.company_id) throw new HttpError(404, 'Usuário não encontrado');
+  }
   admin.get('/users/:id/devices', async (req, res) => {
+    await sameCompany(req);
     const rows = await db.all('SELECT * FROM app_devices WHERE user_id = ? AND revoked_at IS NULL ORDER BY last_seen DESC, id', Number(req.params.id));
     res.json({ items: rows.map((d) => deviceOut(d)) });
   });
   admin.delete('/users/:id/devices/:device', async (req, res) => {
+    await sameCompany(req);
     const r = await db.run("UPDATE app_devices SET revoked_at = datetime('now') WHERE id = ? AND user_id = ? AND revoked_at IS NULL", Number(req.params.device), Number(req.params.id));
     if (!r.changes) throw new HttpError(404, 'Aparelho não encontrado');
     res.status(204).end();
