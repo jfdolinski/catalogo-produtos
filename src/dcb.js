@@ -11,6 +11,16 @@ const buildSearch = (d) => searchText([d.name, d.code, d.cas].filter(Boolean).jo
 const clean = (s, max = 300) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const CAS_RE = /\b\d{2,7}-\d{2}-\d\b/;
 
+// Controle sanitário do princípio ativo (Portaria 344/98 e antimicrobianos), do mais para o menos restritivo.
+// O produto herda o mais restritivo dos seus princípios ativos.
+export const CONTROLLED = ['A1', 'A2', 'A3', 'B1', 'B2', 'C1', 'C2', 'C3', 'C4', 'C5', 'Antimicrobiano'];
+export const STRIPES = ['Tarja preta', 'Tarja vermelha com retenção de receita', 'Tarja vermelha', 'Sem tarja (isento de prescrição)'];
+const strictest = (values, order) => values.filter(Boolean).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] || '';
+export const productControl = (actives) => ({
+  med_controlled: strictest(actives.map((a) => a.controlled), CONTROLLED),
+  med_stripe: strictest(actives.map((a) => a.stripe), STRIPES),
+});
+
 // ---- Leitura do arquivo -------------------------------------------------------
 
 const COLS = {
@@ -132,13 +142,13 @@ export async function replaceProductDcb(productId, list) {
 
 // Princípios ativos de vários produtos de uma vez (ids: até 500 por consulta)
 export const activesOf = async ids => await db.prepare(`
-  SELECT pd.product_id, d.id, d.code, d.name, d.cas, pd.concentration FROM product_dcb pd JOIN dcb d ON d.id = pd.dcb_id
+  SELECT pd.product_id, d.id, d.code, d.name, d.cas, d.controlled, d.stripe, pd.concentration FROM product_dcb pd JOIN dcb d ON d.id = pd.dcb_id
   WHERE pd.product_id IN (${ids.map(() => '?').join(',')}) ORDER BY pd.position, d.id`).all(...ids);
 
 // ---- Rotas --------------------------------------------------------------------
 
 function dcbOut(d) {
-  return { id: d.id, code: d.code || '', name: d.name, cas: d.cas, active: !!d.active, products: d.products ?? undefined, created_at: iso(d.created_at), updated_at: iso(d.updated_at) };
+  return { id: d.id, code: d.code || '', name: d.name, cas: d.cas, controlled: d.controlled || '', stripe: d.stripe || '', active: !!d.active, products: d.products ?? undefined, created_at: iso(d.created_at), updated_at: iso(d.updated_at) };
 }
 
 function cleanDcb(b, partial) {
@@ -150,6 +160,14 @@ function cleanDcb(b, partial) {
   if (b.cas !== undefined) {
     out.cas = clean(b.cas, 40);
     if (out.cas && !CAS_RE.test(out.cas)) throw new HttpError(400, 'CAS inválido (formato: 50-78-2)');
+  }
+  if (b.controlled !== undefined) {
+    out.controlled = clean(b.controlled, 40);
+    if (out.controlled && !CONTROLLED.includes(out.controlled)) throw new HttpError(400, `Controle especial inválido; use: ${CONTROLLED.join(', ')}`);
+  }
+  if (b.stripe !== undefined) {
+    out.stripe = clean(b.stripe, 60);
+    if (out.stripe && !STRIPES.includes(out.stripe)) throw new HttpError(400, `Tarja inválida; use: ${STRIPES.join(', ')}`);
   }
   if (b.active !== undefined) out.active = b.active ? 1 : 0;
   return out;
@@ -175,6 +193,7 @@ export function mountDcb(admin, sheetUpload) {
     if (q) { where.push('d.search LIKE ?'); params.push(`%${q}%`); }
     if (req.query.active === '1') where.push('d.active = 1');
     if (req.query.active === '0') where.push('d.active = 0');
+    if (req.query.controlled === '1') where.push("(d.controlled <> '' OR d.stripe <> '')");
     const sql = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
     const page = Math.max(Number(req.query.page) || 1, 1);

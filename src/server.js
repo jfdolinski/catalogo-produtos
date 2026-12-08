@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { db, IMAGES_DIR, ADMIN_TOKEN, SETTINGS_DEFAULTS, SECRET_SETTINGS, REFORM_FIELDS, getSettings, getSecret, getFlag, reloadSettings, mapSeries } from './db.js';
 import { generateProductImage, AI_PROVIDERS } from './ai-image.js';
-import { mountDcb, replaceProductDcb, activesOf, searchText } from './dcb.js';
+import { mountDcb, replaceProductDcb, activesOf, searchText, productControl } from './dcb.js';
 import { mountTax, productTax, checkUf, cleanNcmCode, checkTaxClass, fiscalValue } from './tax.js';
 import { mountTaxImport } from './tax-import.js';
 import { mountNfceImport } from './nfce-import.js';
@@ -69,7 +69,8 @@ function review(since, days) {
 // Campos das abas Dados gerais, Tributação e Medicamento (texto; números ficam com ponto decimal)
 const EXTRA_FIELDS = ['manufacturer', 'gross_weight', 'net_weight', 'height', 'width', 'depth', 'pack_qty',
   'tax_type', 'nbs', 'ncm', 'cest', 'cfop', 'tax_origin', 'cst_icms', 'icms_rate', 'cst_ipi', 'ipi_rate', 'cst_pis', 'pis_rate', 'cst_cofins', 'cofins_rate', 'tax_notes', ...REFORM_FIELDS,
-  'anvisa_registry', 'med_type', 'med_stripe', 'med_controlled', 'med_form', 'med_presentation', 'med_therapeutic_class', 'med_notes'];
+  'anvisa_registry'];
+// Tipo, forma, classe, apresentação e observações saíram da tela; tarja e controle especial vêm dos princípios ativos (DCB)
 
 // Carrega códigos e imagens de vários produtos de uma vez (em blocos de 500, para a consulta não ficar enorme)
 async function hydrate(products, base) {
@@ -141,6 +142,8 @@ async function hydrate(products, base) {
       tax_class: taxClasses.get(p.tax_class_id) ?? null,
       is_medicine: !!p.is_medicine,
       actives: (activesBy.get(p.id) || []).map(({ product_id, ...a }) => a),
+      // Mais restritivo dos princípios ativos: com med_controlled preenchido o ERP exige os dados da receita
+      ...productControl(p.is_medicine ? activesBy.get(p.id) || [] : []),
       active: !!p.active,
       pending: pending.has(p.id),
       barcodes: bcs,
@@ -630,9 +633,9 @@ pub.get('/p/:id', async (req, res) => {
       ${p.unit ? `<dt>Unidade</dt><dd>${html(p.unit)}</dd>` : ''}
       ${p.manufacturer ? `<dt>Fabricante</dt><dd>${html(p.manufacturer)}</dd>` : ''}
       ${p.is_medicine && p.actives.length ? `<dt>Princípios ativos</dt><dd>${p.actives.map((a) => html(a.name + (a.concentration ? ` ${a.concentration}` : ''))).join('<br>')}</dd>` : ''}
-      ${p.is_medicine && p.med_presentation ? `<dt>Apresentação</dt><dd>${html(p.med_presentation)}</dd>` : ''}
       ${p.is_medicine && p.anvisa_registry ? `<dt>Registro MS</dt><dd>${html(p.anvisa_registry)}</dd>` : ''}
-      ${p.is_medicine && p.med_stripe ? `<dt>Tarja</dt><dd>${html(p.med_stripe)}</dd>` : ''}
+      ${p.med_stripe ? `<dt>Tarja</dt><dd>${html(p.med_stripe)}</dd>` : ''}
+      ${p.med_controlled ? `<dt>Controle especial</dt><dd>${html(p.med_controlled)}</dd>` : ''}
       <dt>Códigos de barras</dt><dd>${p.barcodes.map((b) => `<a href="https://www.google.com/search?tbm=isch&amp;q=${encodeURIComponent(b.code)}" target="_blank" rel="noopener" title="Pesquisar no Google Imagens"><code>${html(b.code)}</code></a> <small>${html(b.type)}${b.note ? ' · ' + html(b.note) : ''}</small>`).join('<br>') || '—'}</dd>
     </dl>
     <p class="desc">${html(p.description).replace(/\n/g, '<br>')}</p>

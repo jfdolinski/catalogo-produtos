@@ -579,3 +579,19 @@ ON CONFLICT DO NOTHING;
 UPDATE lookup_stats s SET company_id = c.id FROM companies c
 WHERE s.company_id IS NULL AND s.source = left(COALESCE(NULLIF(c.nome_fantasia, ''), c.razao_social), 200)
   AND NOT EXISTS (SELECT 1 FROM lookup_stats t WHERE t.company_id IS NOT NULL);
+
+-- Controle sanitário fica no princípio ativo (DCB), não no produto: o ERP exige os dados da receita
+-- quando o medicamento tem um princípio ativo controlado. No produto fica só o registro no MS.
+ALTER TABLE dcb ADD COLUMN IF NOT EXISTS controlled text NOT NULL DEFAULT '';
+ALTER TABLE dcb ADD COLUMN IF NOT EXISTS stripe text NOT NULL DEFAULT '';
+-- Uma vez: leva o que estava nos produtos para os princípios ativos deles e limpa no produto
+-- (limpo no produto, não volta a copiar se alguém tirar o controle da DCB depois)
+UPDATE dcb d SET controlled = x.v FROM (
+  SELECT DISTINCT ON (pd.dcb_id) pd.dcb_id, p.med_controlled AS v FROM product_dcb pd JOIN products p ON p.id = pd.product_id
+  WHERE p.med_controlled <> '' ORDER BY pd.dcb_id, p.updated_at DESC) x
+WHERE d.id = x.dcb_id AND d.controlled = '';
+UPDATE dcb d SET stripe = x.v FROM (
+  SELECT DISTINCT ON (pd.dcb_id) pd.dcb_id, p.med_stripe AS v FROM product_dcb pd JOIN products p ON p.id = pd.product_id
+  WHERE p.med_stripe <> '' ORDER BY pd.dcb_id, p.updated_at DESC) x
+WHERE d.id = x.dcb_id AND d.stripe = '';
+UPDATE products SET med_controlled = '', med_stripe = '' WHERE med_controlled <> '' OR med_stripe <> '';

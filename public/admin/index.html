@@ -586,10 +586,11 @@
             <option value="1">Ativas</option>
             <option value="0">Inativas</option>
           </select>
+          <label class="check"><input type="checkbox" id="dcb-controlled"> Só controladas</label>
         </div>
         <p id="dcb-count" class="muted small"></p>
         <table class="dash-table">
-          <thead><tr><th>Número</th><th>Nome</th><th>CAS</th><th class="num">Produtos</th><th></th></tr></thead>
+          <thead><tr><th>Número</th><th>Nome</th><th>CAS</th><th>Controle</th><th class="num">Produtos</th><th></th></tr></thead>
           <tbody id="dcb-rows"></tbody>
         </table>
         <div id="dcb-more" class="list-more hidden"><button type="button" id="dcb-more-btn">Carregar mais</button></div>
@@ -1241,26 +1242,7 @@
             </section>
             <div class="grid">
               <label>Registro no Ministério da Saúde<input name="anvisa_registry" inputmode="numeric" placeholder="9 a 13 dígitos"><small class="fd" data-field="anvisa_registry"></small></label>
-              <label>Tipo
-                <select name="med_type">
-                  <option value="">—</option><option>Referência</option><option>Genérico</option><option>Similar</option>
-                  <option>Biológico</option><option>Específico</option><option>Fitoterápico</option><option>Dinamizado</option><option>Notificado</option>
-                </select><small class="fd" data-field="med_type"></small></label>
-              <label>Tarja
-                <select name="med_stripe">
-                  <option value="">—</option><option>Sem tarja (isento de prescrição)</option><option>Tarja vermelha</option>
-                  <option>Tarja vermelha com retenção de receita</option><option>Tarja preta</option>
-                </select><small class="fd" data-field="med_stripe"></small></label>
-              <label>Controle especial
-                <select name="med_controlled">
-                  <option value="">Não controlado</option><option>Antimicrobiano</option>
-                  <option>A1</option><option>A2</option><option>A3</option><option>B1</option><option>B2</option>
-                  <option>C1</option><option>C2</option><option>C3</option><option>C4</option><option>C5</option>
-                </select><small class="fd" data-field="med_controlled"></small></label>
-              <label>Forma farmacêutica<input name="med_form" placeholder="ex.: comprimido revestido"><small class="fd" data-field="med_form"></small></label>
-              <label>Classe terapêutica<input name="med_therapeutic_class"><small class="fd" data-field="med_therapeutic_class"></small></label>
-              <label class="span2">Apresentação<input name="med_presentation" placeholder="ex.: 500 mg, caixa com 20 comprimidos"><small class="fd" data-field="med_presentation"></small></label>
-              <label class="span2">Observações<textarea name="med_notes" rows="2"></textarea><small class="fd" data-field="med_notes"></small></label>
+              <p class="muted small span2">Tarja e controle especial vêm dos princípios ativos (tela DCB): com um princípio ativo controlado, o ERP pede os dados da receita.</p>
             </div>
           </div>
           <section class="block hidden" id="pmc-block">
@@ -1441,7 +1423,13 @@
         <label class="span2">Nome *<input name="name" required></label>
         <label>Número DCB<input name="code"></label>
         <label>CAS<input name="cas" placeholder="ex.: 50-78-2"></label>
+        <label>Controle especial<select name="controlled"><option value="">Não controlado</option><option>Antimicrobiano</option>
+          <option>A1</option><option>A2</option><option>A3</option><option>B1</option><option>B2</option>
+          <option>C1</option><option>C2</option><option>C3</option><option>C4</option><option>C5</option></select></label>
+        <label>Tarja<select name="stripe"><option value="">—</option><option>Sem tarja (isento de prescrição)</option><option>Tarja vermelha</option>
+          <option>Tarja vermelha com retenção de receita</option><option>Tarja preta</option></select></label>
       </div>
+      <p class="muted small">Vale para todos os medicamentos com este princípio ativo. Controlado (Portaria 344 ou antimicrobiano): o ERP pede os dados da receita.</p>
       <label class="check"><input type="checkbox" name="active" checked> Ativa (aparece como opção nos medicamentos)</label>
       <p id="dcb-msg" class="msg"></p>
       <div class="merge-actions">

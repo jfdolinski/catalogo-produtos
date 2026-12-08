@@ -266,6 +266,25 @@ try {
   const dap = await api('POST', '/api/admin/dcb/import/apply', { rows: dpv.b.rows });
   ok('importa DCB', dap.s === 200 && (await api('GET', '/api/admin/dcb?q=ibupro')).b.total === 1, dap.b);
 
+  // ---- Controle sanitário fica na DCB; o produto herda o mais restritivo dos princípios ativos
+  const ibu = (await api('GET', '/api/admin/dcb?q=ibupro')).b.items[0];
+  ok('controle inválido recusado', (await api('PUT', `/api/admin/dcb/${dcb.b.id}`, { controlled: 'Z9' })).s === 400);
+  const ctl = await api('PUT', `/api/admin/dcb/${dcb.b.id}`, { controlled: 'B1', stripe: 'Tarja preta' });
+  ok('DCB com controle', ctl.s === 200 && ctl.b.controlled === 'B1' && ctl.b.stripe === 'Tarja preta', ctl.b);
+  await api('PUT', `/api/admin/dcb/${ibu.id}`, { stripe: 'Tarja vermelha' });
+  ok('só controladas', (await api('GET', '/api/admin/dcb?controlled=1')).b.total === 2);
+  const med = await api('PUT', `/api/admin/products/${p1.b.id}`, { is_medicine: true, med_controlled: 'A1', med_stripe: 'Sem tarja (isento de prescrição)',
+    dcb: [{ id: ibu.id, concentration: '200 mg' }, { id: dcb.b.id, concentration: '500 mg' }] });
+  ok('produto herda o controle da DCB (e ignora o enviado)', med.s === 200 && med.b.med_controlled === 'B1' && med.b.med_stripe === 'Tarja preta'
+    && med.b.actives[1].controlled === 'B1' && !('med_type' in med.b), [med.b.error, med.b.med_controlled, med.b.med_stripe]);
+  await api('PUT', `/api/admin/dcb/${dcb.b.id}`, { controlled: '', stripe: '' });
+  const med2 = (await api('GET', `/api/admin/products/${p1.b.id}`)).b;
+  ok('mudança na DCB vale para o produto', med2.med_controlled === '' && med2.med_stripe === 'Tarja vermelha', [med2.med_controlled, med2.med_stripe]);
+  await api('POST', '/api/admin/dcb/import/apply', { rows: dpv.b.rows });
+  ok('importação não apaga o controle', (await api('GET', `/api/admin/dcb?q=ibupro`)).b.items[0].stripe === 'Tarja vermelha');
+  await api('PUT', `/api/admin/dcb/${ibu.id}`, { stripe: '' });
+  await api('PUT', `/api/admin/products/${p1.b.id}`, { is_medicine: false, dcb: [{ id: dcb.b.id, concentration: '500 mg' }] });
+
   // ---- Planilhas
   const E = gtin('789100000105');
   const sheet = `codigo_barras;nome;marca\n${E};Produto da planilha;Marca P\n${A};Dipirona renomeada;\n`;

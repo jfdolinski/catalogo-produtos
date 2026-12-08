@@ -5,7 +5,7 @@
 const actives = { list: [], timer: null, seq: 0, options: [], highlight: -1 };
 
 window.setActives = (list) => {
-  actives.list = list.map((a) => ({ id: a.id, name: a.name, code: a.code, cas: a.cas, concentration: a.concentration || '' }));
+  actives.list = list.map((a) => ({ id: a.id, name: a.name, code: a.code, cas: a.cas, controlled: a.controlled || '', stripe: a.stripe || '', concentration: a.concentration || '' }));
   renderActives();
   syncMedicine();
   closeDcbOptions();
@@ -19,12 +19,17 @@ function syncMedicine() {
 }
 $('#is-medicine').addEventListener('change', () => { syncMedicine(); updateTabCounts(); });
 
+// Tarja e controle vêm da DCB (valem para todos os medicamentos com o princípio ativo): aqui só aparecem
+const controlBadge = (a) => (a.controlled || a.stripe
+  ? `<div class="small"><span class="imp-chip ${a.controlled ? 'error' : ''}">${esc([a.controlled && `Controlado ${a.controlled}`, a.stripe].filter(Boolean).join(' · '))}</span></div>`
+  : '');
+
 function renderActives() {
   const has = actives.list.length > 0;
   $('#actives-table').classList.toggle('hidden', !has);
   $('#actives-empty').classList.toggle('hidden', has);
   $('#actives-rows').innerHTML = actives.list.map((a, i) => `<tr>
-    <td><strong>${esc(a.name)}</strong>${a.code || a.cas ? `<div class="muted small">${esc([a.code && `DCB ${a.code}`, a.cas && `CAS ${a.cas}`].filter(Boolean).join(' · '))}</div>` : ''}</td>
+    <td><strong>${esc(a.name)}</strong>${a.code || a.cas ? `<div class="muted small">${esc([a.code && `DCB ${a.code}`, a.cas && `CAS ${a.cas}`].filter(Boolean).join(' · '))}</div>` : ''}${controlBadge(a)}</td>
     <td><input data-conc="${i}" value="${esc(a.concentration)}" placeholder="ex.: 500 mg" aria-label="Concentração de ${esc(a.name)}"></td>
     <td><button type="button" class="icon" data-rm="${i}" title="Remover" aria-label="Remover ${esc(a.name)}">✕</button></td></tr>`).join('');
   $('#actives-rows').querySelectorAll('[data-conc]').forEach((el) => el.addEventListener('input', () => { actives.list[el.dataset.conc].concentration = el.value; }));
@@ -67,7 +72,7 @@ function renderDcbOptions(q, total) {
 }
 
 function addActive(d) {
-  actives.list.push({ id: d.id, name: d.name, code: d.code, cas: d.cas, concentration: '' });
+  actives.list.push({ id: d.id, name: d.name, code: d.code, cas: d.cas, controlled: d.controlled, stripe: d.stripe, concentration: '' });
   renderActives();
   updateTabCounts();
   $('#dcb-search').value = '';
@@ -105,7 +110,7 @@ window.onDcbView = () => loadDcb();
 async function loadDcb({ more = false } = {}) {
   dcbList.page = more ? dcbList.page + 1 : 1;
   const q = encodeURIComponent($('#dcb-q').value.trim());
-  const d = await api('GET', `/api/admin/dcb?q=${q}&active=${$('#dcb-status').value}&limit=${DCB_PAGE}&page=${dcbList.page}`);
+  const d = await api('GET', `/api/admin/dcb?q=${q}&active=${$('#dcb-status').value}&controlled=${$('#dcb-controlled').checked ? 1 : ''}&limit=${DCB_PAGE}&page=${dcbList.page}`);
   dcbList.items = more ? [...dcbList.items, ...d.items] : d.items;
   dcbList.total = d.total;
   $('#dcb-count').textContent = `Mostrando ${fmtN(dcbList.items.length)} de ${fmtN(d.total)}`;
@@ -113,15 +118,17 @@ async function loadDcb({ more = false } = {}) {
       <td>${esc(x.code) || '—'}</td>
       <td>${esc(x.name)}${x.active ? '' : ' <span class="small">(inativa)</span>'}</td>
       <td>${esc(x.cas) || '—'}</td>
+      <td class="small">${esc([x.controlled, x.stripe].filter(Boolean).join(' · ')) || '—'}</td>
       <td class="num">${fmtN(x.products)}</td>
       <td><button type="button" data-dcb="${x.id}">Editar</button></td></tr>`).join('')
-    : `<tr><td colspan="5" class="muted small">${$('#dcb-q').value.trim() ? 'Nada encontrado.' : 'Lista vazia. Importe o arquivo da DCB ou cadastre manualmente.'}</td></tr>`;
+    : `<tr><td colspan="6" class="muted small">${$('#dcb-q').value.trim() ? 'Nada encontrado.' : 'Lista vazia. Importe o arquivo da DCB ou cadastre manualmente.'}</td></tr>`;
   $('#dcb-rows').querySelectorAll('[data-dcb]').forEach((b) => b.addEventListener('click', () => openDcb(dcbList.items.find((x) => x.id === Number(b.dataset.dcb)))));
   $('#dcb-more').classList.toggle('hidden', dcbList.items.length >= d.total);
 }
 
 $('#dcb-q').addEventListener('input', () => { clearTimeout(dcbList.timer); dcbList.timer = setTimeout(loadDcb, 250); });
 $('#dcb-status').addEventListener('change', () => loadDcb());
+$('#dcb-controlled').addEventListener('change', () => loadDcb());
 $('#dcb-more-btn').addEventListener('click', () => loadDcb({ more: true }));
 
 function openDcb(x) {
@@ -133,6 +140,8 @@ function openDcb(x) {
     f.elements.name.value = x.name;
     f.elements.code.value = x.code;
     f.elements.cas.value = x.cas;
+    f.elements.controlled.value = x.controlled;
+    f.elements.stripe.value = x.stripe;
     f.elements.active.checked = x.active;
   }
   $('#dcb-delete').classList.toggle('hidden', !x);
@@ -145,7 +154,7 @@ $('#dcb-form').addEventListener('submit', async (e) => {
   if (e.submitter?.value !== 'ok') return;
   e.preventDefault();
   const f = e.target.elements;
-  const body = { name: f.name.value, code: f.code.value, cas: f.cas.value, active: f.active.checked };
+  const body = { name: f.name.value, code: f.code.value, cas: f.cas.value, controlled: f.controlled.value, stripe: f.stripe.value, active: f.active.checked };
   try {
     if (dcbList.current) await api('PUT', `/api/admin/dcb/${dcbList.current.id}`, body);
     else await api('POST', '/api/admin/dcb', body);
