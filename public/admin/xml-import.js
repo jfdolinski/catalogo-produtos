@@ -32,12 +32,11 @@ function renderXmlRows(p) {
     products: () => p.products.map((r) => `<tr><td>${r.create ? '<span class="imp-chip create">novo</span>' : '<span class="imp-chip update">atualizar</span>'}</td>
       <td>${esc(r.name)}${r.codes.length ? `<div class="muted small">Código novo: ${r.codes.map(esc).join(', ')}</div>` : ''}</td><td>${xmlChanges(r.changes)}</td></tr>`),
     rules: () => p.rules.map((r) => `<tr><td><strong>${esc(r.uf)}</strong></td>
-      <td>${esc(r.ncm)} ${esc(r.description)}${r.class_name ? `<div class="muted small">${esc(r.class_name)}</div>` : ''}<div class="muted small">${fmtN(r.products)} produto(s) neste NCM seguem esta regra</div></td><td>${xmlChanges(r.changes)}</td></tr>`),
-    exceptions: () => p.exceptions.map((r) => `<tr><td><strong>${esc(r.uf)}</strong></td><td>${esc(r.name)}</td><td>${xmlChanges(r.changes)}</td></tr>`),
+      <td>${esc(r.ncm)} ${esc(r.description)}<div class="muted small">${fmtN(r.products)} produto(s) neste NCM seguem esta regra</div></td><td>${xmlChanges(r.changes)}</td></tr>`),
   }[xmlImp.view]();
-  $('#xml-head').innerHTML = { products: '<th>Ação</th><th>Produto</th><th>Alterações</th>', rules: '<th>Estado</th><th>NCM</th><th>Alterações</th>', exceptions: '<th>Estado</th><th>Produto</th><th>Alterações</th>' }[xmlImp.view];
+  $('#xml-head').innerHTML = { products: '<th>Ação</th><th>Produto</th><th>Alterações</th>', rules: '<th>Estado</th><th>NCM</th><th>Alterações</th>' }[xmlImp.view];
   $('#xml-rows').innerHTML = rows.join('') || '<tr><td colspan="3" class="muted small">Nada a alterar aqui.</td></tr>';
-  const total = { products: p.summary.products_created + p.summary.products_updated, rules: p.summary.rules, exceptions: p.summary.exceptions }[xmlImp.view];
+  const total = { products: p.summary.products_created + p.summary.products_updated, rules: p.summary.rules }[xmlImp.view];
   $('#xml-more').textContent = total > p.shown_limit ? `Mostrando os primeiros ${fmtN(p.shown_limit)} de ${fmtN(total)}.` : '';
 }
 
@@ -49,7 +48,6 @@ function renderXmlPreview(p) {
     chip('create', `${fmtN(s.products_created)} produto(s) novo(s)`),
     chip('update', `${fmtN(s.products_updated)} produto(s) atualizado(s)`),
     chip('update', `${fmtN(s.rules)} regra(s) de NCM`),
-    chip('update', `${fmtN(s.exceptions)} exceção(ões) por estado`),
   ].join('');
   $('#xml-ufs').innerHTML = p.ufs.map((u) => `<tr><td><strong>${esc(u.uf)}</strong></td><td class="num">${fmtN(u.notes)}</td><td class="num">${fmtN(u.items)}</td>
     <td class="num">${fmtN(u.reform_items)}</td><td class="num">${fmtN(u.emitters)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted small">Nenhuma nota válida.</td></tr>';
@@ -57,6 +55,8 @@ function renderXmlPreview(p) {
     p.reform_items ? '' : 'Nenhum item trouxe IBS, CBS ou IS: os campos da reforma não mudam.',
     p.no_gtin && `${fmtN(p.no_gtin)} item(ns) sem GTIN válido ficaram de fora, porque o catálogo localiza o produto pelo código de barras.`,
     s.simples_ignored && `ICMS, PIS e COFINS de emitente do Simples não foram usados em ${fmtN(s.simples_ignored)} produto(s) por estado.`,
+    s.products_disagree && `${fmtN(s.products_disagree)} produto(s) têm nota diferente da regra do NCM no estado: eles seguem a regra do NCM (o produto não tem tributação própria).`,
+    s.ncm_unregistered && `${fmtN(s.ncm_unregistered)} NCM(s) das notas não estão cadastrados: a tributação deles não foi gravada. Cadastre-os na tela NCM e importe de novo.`,
     s.kept_different && `${fmtN(s.kept_different)} valor(es) diferente(s) foram mantidos como estão no cadastro, conforme as opções acima.`,
     s.conflicts && `${fmtN(s.conflicts)} campo(s) vieram diferentes entre emitentes ou estados: valeu a maioria e, no empate, a nota mais recente.`,
     s.barcode_conflicts && `${fmtN(s.barcode_conflicts)} item(ns) trazem dois códigos de barras de produtos diferentes do catálogo: valeu o primeiro.`,
@@ -65,7 +65,7 @@ function renderXmlPreview(p) {
     ...p.source_errors,
   ].filter(Boolean);
   $('#xml-notes').innerHTML = notes.map((t) => `<li>${esc(t)}</li>`).join('');
-  $('#xml-apply').disabled = !(s.products_created + s.products_updated + s.rules + s.exceptions + p.notes);
+  $('#xml-apply').disabled = !(s.products_created + s.products_updated + s.rules + p.notes);
   renderXmlRows(p);
 }
 
@@ -88,7 +88,7 @@ function renderXmlJob(j) {
     const r = j.result;
     $('#xml-result').innerHTML = `<h2>Importação gravada</h2>
       <p>${fmtN(r.products_created)} produto(s) novo(s), ${fmtN(r.products_updated)} atualizado(s), ${fmtN(r.barcodes)} código(s) de barras incluído(s),
-      ${fmtN(r.rules)} regra(s) de NCM e ${fmtN(r.exceptions)} exceção(ões) por estado.</p>
+      e ${fmtN(r.rules)} regra(s) de NCM por estado.</p>
       <button type="button" id="xml-again">Importar mais notas</button>`;
     $('#xml-again').addEventListener('click', xmlReset);
   }

@@ -320,13 +320,12 @@
       <div class="dash-head">
         <div>
           <h1>NCM, NBS e regras tributárias</h1>
-          <div class="muted small">Configure a tributação no NCM e nas regras por estado e classificação; o produto herda ao receber o NCM. Serviços usam a NBS e as alíquotas por município.</div>
+          <div class="muted small">Cada NCM tem a tributação de cada estado (regras atuais e reforma); o produto guarda só o NCM. O ERP baixa estas tabelas em /api/v1/ncm. Serviços usam a NBS e as alíquotas por município.</div>
         </div>
       </div>
       <div class="ncm-tabs">
         <button type="button" data-ntab="ncm" class="active">NCM</button>
         <button type="button" data-ntab="nbs">NBS (serviços)</button>
-        <button type="button" data-ntab="classes">Classificações tributárias</button>
         <button type="button" data-ntab="import">Importar planilha</button>
       </div>
 
@@ -336,16 +335,18 @@
             <label>O que importar
               <select id="ti-kind">
                 <option value="ncm">Cadastro de NCM</option>
-                <option value="link">Vínculo dos produtos (NCM, classificação e origem)</option>
+                <option value="link">Vínculo dos produtos (NCM e origem)</option>
                 <option value="nbs">Cadastro de NBS (serviços)</option>
                 <option value="nbs-rules">Alíquotas da NBS por município</option>
               </select>
             </label>
           </div>
           <div data-ti="ncm">
-            <p class="small">Colunas: <code>ncm</code> e <code>descricao</code> (obrigatória nos novos); opcionais <code>cest</code>, <code>cst_ipi</code>, <code>ipi</code>, <code>cst_pis</code>, <code>pis</code>,
-              <code>cst_cofins</code>, <code>cofins</code> e <code>observacoes</code>. Linhas de capítulo ou posição, comuns nas tabelas oficiais, são ignoradas.
-              As regras por estado continuam sendo feitas na aba NCM. <a href="#" id="ti-model-ncm">Baixar modelo (CSV)</a></p>
+            <p class="small">Colunas: <code>ncm</code> e <code>descricao</code> (obrigatória nos novos); opcional <code>uf</code> (sem ela, os valores valem para os 27 estados; o mesmo NCM pode vir em uma linha por estado)
+              e os valores do estado: <code>cest</code>, <code>cfop</code>, <code>cst_icms</code>, <code>icms</code>, <code>reducao_icms</code>, <code>fcp</code>, <code>mva</code>, <code>icms_st</code>,
+              <code>cst_ipi</code>, <code>ipi</code>, <code>cst_pis</code>, <code>pis</code>, <code>cst_cofins</code>, <code>cofins</code>, <code>cst_ibs_cbs</code>, <code>cclasstrib</code>,
+              <code>ibs_uf</code>, <code>ibs_mun</code>, <code>cbs</code> e <code>observacoes</code>. Linhas de capítulo ou posição, comuns nas tabelas oficiais, são ignoradas.
+              <a href="#" id="ti-model-ncm">Baixar modelo (CSV)</a></p>
           </div>
           <div data-ti="nbs" class="hidden">
             <p class="small">Colunas: <code>nbs</code> e <code>descricao</code> (obrigatória nas novas); opcionais <code>item_lc116</code>, <code>iss</code>, <code>cst_pis</code>, <code>pis</code>,
@@ -357,11 +358,10 @@
               opcional <code>municipio</code> (nome). A NBS precisa estar cadastrada; a alíquota do município substitui a anterior. <a href="#" id="ti-model-nbs-rules">Baixar modelo (CSV)</a></p>
           </div>
           <div data-ti="link" class="hidden">
-            <p class="small">Colunas: <code>codigo_barras</code> (ou <code>sku</code>) e ao menos uma destas: <code>ncm</code>, <code>classificacao</code> (nome ou código) e <code>origem</code> (0 a 8).
+            <p class="small">Colunas: <code>codigo_barras</code> (ou <code>sku</code>) e ao menos uma destas: <code>ncm</code> e <code>origem</code> (0 a 8).
               Produto não encontrado não é criado. <a href="#" id="ti-model-link">Baixar modelo (CSV)</a></p>
             <div class="imp-options">
               <label class="check"><input type="checkbox" id="ti-unregistered" checked> Vincular mesmo se o NCM ainda não estiver cadastrado</label>
-              <label class="check"><input type="checkbox" id="ti-create-classes"> Criar as classificações que ainda não existem</label>
             </div>
           </div>
           <div id="ti-drop" class="dropzone">
@@ -420,20 +420,9 @@
               <p id="ncm-msg" class="msg"></p>
               <div class="grid">
                 <label>NCM *<input name="code" inputmode="numeric" placeholder="8 dígitos"></label>
-                <label>CEST padrão<input name="cest" inputmode="numeric" placeholder="7 dígitos"></label>
                 <label class="span2">Descrição *<input name="description"></label>
               </div>
-              <h3 class="ncm-sub">Tributos federais padrão</h3>
-              <div class="grid">
-              <label>CST do IPI<input name="cst_ipi"></label>
-              <label>IPI (%)<input name="ipi_rate" inputmode="decimal"></label>
-              <label>CST do PIS<input name="cst_pis"></label>
-              <label>PIS (%)<input name="pis_rate" inputmode="decimal"></label>
-              <label>CST da COFINS<input name="cst_cofins"></label>
-              <label>COFINS (%)<input name="cofins_rate" inputmode="decimal"></label>
-              </div>
-              <h3 class="ncm-sub">Reforma tributária</h3>
-              <div class="grid" data-reform-fields></div>
+              <p class="muted small">O NCM não tem tributação própria: ela fica nas regras de cada estado, abaixo.</p>
               <div class="grid" style="margin-top:12px">
                 <label class="span2">Observações<textarea name="notes" rows="2"></textarea></label>
                 <label class="check"><input type="checkbox" name="active" checked> Ativo (aparece como opção nos produtos)</label>
@@ -442,15 +431,16 @@
 
             <section id="ncm-rules-block" class="block hidden">
               <div class="tax-head">
-                <h3>Regras por estado e classificação</h3>
-                <button type="button" id="rule-new">+ Nova regra</button>
+                <h3>Tributação por estado</h3>
+                <span id="rule-count" class="muted small"></span>
+                <button type="button" id="rule-new">+ Preencher estados</button>
               </div>
               <div class="imp-table-wrap"><table class="dash-table rules-table">
-                <thead><tr><th>Estado</th><th>Classificação</th><th>CFOP</th><th>CST</th><th class="num">ICMS</th><th class="num">Red. base</th><th class="num">FCP</th><th class="num">MVA</th><th class="num">ICMS-ST</th><th>Outros</th><th></th></tr></thead>
+                <thead><tr><th>Estado</th><th>CEST</th><th>CFOP</th><th>CST</th><th class="num">ICMS</th><th class="num">Red. base</th><th class="num">FCP</th><th class="num">MVA</th><th class="num">ICMS-ST</th><th>Outros</th><th></th></tr></thead>
                 <tbody id="rule-rows"></tbody>
               </table></div>
-              <p class="muted small">Quando há mais de uma regra para o produto, cada campo vem da mais específica que o preenche:
-                todos os estados → todos os estados com a classificação → estado → estado com a classificação. Campo vazio herda do nível anterior.</p>
+              <p class="muted small">Cada estado tem a sua regra, com as regras atuais e as da reforma. Estado sem regra não tem tributação para este NCM.
+                Para os campos iguais em vários estados (IPI, PIS, COFINS, CBS), use "Preencher estados" e marque os estados: só os campos preenchidos são gravados.</p>
             </section>
           </div>
         </div>
@@ -517,19 +507,6 @@
         </div>
       </div>
 
-      <div data-npane="classes" class="hidden">
-        <div class="panel">
-          <div class="tax-head">
-            <h2 style="margin:0">Classificações tributárias</h2>
-            <button type="button" id="class-new" class="primary">+ Nova classificação</button>
-          </div>
-          <p class="muted small">Use para separar produtos do mesmo NCM com tributação diferente, como lista positiva/negativa, monofásico ou substituição tributária.</p>
-          <table class="dash-table">
-            <thead><tr><th>Código</th><th>Nome</th><th>CST IBS/CBS</th><th>cClassTrib</th><th class="num">Produtos</th><th class="num">Regras</th><th></th></tr></thead>
-            <tbody id="class-rows"></tbody>
-          </table>
-        </div>
-      </div>
     </section>
 
     <!-- DCB -->
@@ -871,8 +848,8 @@
             Os dados do consumidor e o XML não são guardados.</p>
           <div class="imp-options">
             <label class="check"><input type="checkbox" id="xml-create" checked> Criar produtos para códigos que não existem</label>
-            <label class="check"><input type="checkbox" id="xml-replace-tax" checked> Atualizar tributos diferentes do cadastro</label>
-            <label class="check"><input type="checkbox" id="xml-replace-registry"> Trocar NCM, CEST, origem e registro já preenchidos</label>
+            <label class="check"><input type="checkbox" id="xml-replace-tax" checked> Atualizar a tributação do NCM no estado quando a maioria das notas diz outra coisa</label>
+            <label class="check"><input type="checkbox" id="xml-replace-registry"> Trocar NCM, origem e registro já preenchidos no produto</label>
             <label class="check"><input type="checkbox" id="xml-simples"> Usar ICMS, PIS e COFINS de emitente do Simples</label>
           </div>
           <div id="xml-send">
@@ -904,7 +881,6 @@
             <select id="xml-view">
               <option value="products">Produtos</option>
               <option value="rules">Regras de NCM por estado</option>
-              <option value="exceptions">Exceções do produto por estado</option>
             </select>
           </label>
           <div class="imp-table-wrap"><table class="dash-table imp-table">
@@ -1169,7 +1145,6 @@
             <label>Tipo<select name="tax_type"><option value="product">Produto</option><option value="service">Serviço</option></select><small class="fd" data-field="tax_type"></small></label>
             <label class="tax-service">NBS<input name="nbs" inputmode="numeric" placeholder="digite o código ou a descrição" list="nbs-options" autocomplete="off"><small id="p-nbs-desc" class="muted small"></small><small class="fd" data-field="nbs"></small></label>
             <label class="tax-product">NCM<input name="ncm" inputmode="numeric" placeholder="digite o código ou a descrição" list="ncm-options" autocomplete="off"><small id="p-ncm-desc" class="muted small"></small><small class="fd" data-field="ncm"></small></label>
-            <label>Classificação tributária<select name="tax_class_id" class="tax-class-select"></select><small class="fd" data-field="tax_class_id"></small></label>
             <label class="span2 tax-product">Origem da mercadoria
               <select name="tax_origin">
                 <option value="">—</option>
@@ -1189,38 +1164,14 @@
 
           <section class="block">
             <div class="tax-head">
-              <h3>Tributação que vale para este produto</h3>
-              <label class="tax-product">Estado <select id="p-tax-uf"></select></label>
+              <h3 class="tax-product">Tributação do NCM em cada estado</h3>
+              <h3 class="tax-service">Tributação da NBS</h3>
+              <a href="#/ncm" id="p-tax-edit" class="small tax-product">Editar na tela NCM</a>
               <label class="tax-service">Município (código IBGE) <input id="p-tax-ibge" inputmode="numeric" placeholder="7 dígitos" size="10"></label>
             </div>
+            <p class="muted small tax-product">Só leitura: a tributação é do NCM (vale para todos os produtos com ele) e é alterada na tela NCM e NBS.</p>
             <div id="p-tax-result"></div>
           </section>
-
-          <details id="p-tax-override" class="block tax-override">
-            <summary>Exceção só deste produto <span id="p-override-count" class="muted small"></span></summary>
-            <p class="muted small">Campo preenchido aqui vale em todos os estados (ou municípios) e substitui o NCM ou a NBS e as regras. Deixe vazio para usar as regras.</p>
-            <div class="grid tax-product">
-              <label>CEST<input name="cest" inputmode="numeric" placeholder="7 dígitos"><small class="fd" data-field="cest"></small></label>
-              <label>CFOP<input name="cfop" inputmode="numeric" placeholder="4 dígitos"><small class="fd" data-field="cfop"></small></label>
-            </div>
-            <table class="tax-table">
-              <thead><tr><th>Imposto</th><th>CST / CSOSN</th><th>Alíquota (%)</th></tr></thead>
-              <tbody>
-                <tr class="tax-product"><td>ICMS</td><td><input name="cst_icms" aria-label="CST do ICMS"></td><td><input name="icms_rate" inputmode="decimal" aria-label="Alíquota de ICMS"></td></tr>
-                <tr class="tax-product"><td>IPI</td><td><input name="cst_ipi" aria-label="CST do IPI"></td><td><input name="ipi_rate" inputmode="decimal" aria-label="Alíquota de IPI"></td></tr>
-                <tr><td>PIS</td><td><input name="cst_pis" aria-label="CST do PIS"></td><td><input name="pis_rate" inputmode="decimal" aria-label="Alíquota de PIS"></td></tr>
-                <tr><td>COFINS</td><td><input name="cst_cofins" aria-label="CST da COFINS"></td><td><input name="cofins_rate" inputmode="decimal" aria-label="Alíquota de COFINS"></td></tr>
-              </tbody>
-            </table>
-            <h3 class="ncm-sub">Reforma tributária</h3>
-            <div class="grid" data-reform-fields></div>
-          </details>
-          <section id="p-tax-states" class="block hidden">
-            <h3>Exceções deste produto por estado</h3>
-            <p class="muted small">Valem só no estado indicado e ficam acima de todas as outras regras. Vêm da importação de NFC-e.</p>
-            <div id="p-tax-state-list"></div>
-          </section>
-          <label class="tax-notes">Observações fiscais<textarea name="tax_notes" rows="2"></textarea><small class="fd" data-field="tax_notes"></small></label>
         </div>
 
         <!-- Medicamento -->
@@ -1303,8 +1254,6 @@
         <input name="unit" disabled placeholder="UN, CX, KG...">
         <label class="check"><input type="checkbox" data-enable="ncm"> NCM</label>
         <input name="ncm" disabled placeholder="digite o código ou a descrição" list="ncm-options" autocomplete="off">
-        <label class="check"><input type="checkbox" data-enable="tax_class_id"> Classificação tributária</label>
-        <select name="tax_class_id" class="tax-class-select" disabled></select>
         <label>Situação</label>
         <select name="active">
           <option value="">não alterar</option>
@@ -1326,13 +1275,13 @@
     <form method="dialog" id="rule-form" autocomplete="off">
       <h2 id="rule-title">Nova regra</h2>
       <div id="rule-ufs-box">
-        <label class="check"><input type="checkbox" id="rule-all-ufs"> <strong>Todos os estados</strong> (regra geral)</label>
         <div id="rule-ufs" class="uf-grid"></div>
-        <button type="button" id="rule-mark-all" class="link small">Marcar todos (cria uma regra por estado)</button>
+        <button type="button" id="rule-mark-all" class="link small">Marcar os 27 estados</button> <button type="button" id="rule-mark-none" class="link small">Desmarcar</button>
+        <p class="muted small">Só os campos preenchidos são gravados nos estados marcados; o que já existe nos outros campos continua.</p>
       </div>
       <p id="rule-uf-fixed" class="hidden"></p>
       <div class="grid">
-        <label class="span2">Classificação tributária<select name="class_id" id="rule-class"></select></label>
+        <label>CEST<input name="cest" inputmode="numeric" placeholder="7 dígitos"></label>
       </div>
       <h3 class="ncm-sub">ICMS</h3>
       <div class="grid">
@@ -1345,7 +1294,7 @@
         <label>Alíquota do ICMS-ST (%)<input name="icms_st_rate" inputmode="decimal"></label>
       </div>
       <details class="rule-more">
-        <summary>Federais e reforma tributária (vazio = herda do NCM)</summary>
+        <summary>Federais e reforma tributária</summary>
         <div class="grid">
               <label>CST do IPI<input name="cst_ipi"></label>
               <label>IPI (%)<input name="ipi_rate" inputmode="decimal"></label>
@@ -1393,28 +1342,6 @@
     </form>
   </dialog>
 
-  <dialog id="class-dialog" class="merge-dialog">
-    <form method="dialog" id="class-form" autocomplete="off">
-      <h2 id="class-title">Nova classificação</h2>
-      <div class="grid">
-        <label class="span2">Nome *<input name="name"></label>
-        <label>Código interno<input name="code"></label>
-        <span></span>
-      </div>
-      <h3 class="ncm-sub">Reforma tributária</h3>
-      <div class="grid" data-reform-fields></div>
-      <div class="grid" style="margin-top:12px">
-        <label class="span2">Observações<textarea name="notes" rows="2"></textarea></label>
-      </div>
-      <label class="check"><input type="checkbox" name="active" checked> Ativa (aparece como opção)</label>
-      <p id="class-msg" class="msg"></p>
-      <div class="merge-actions">
-        <button type="button" id="class-delete" class="danger hidden">Excluir</button>
-        <button value="cancel" formnovalidate>Cancelar</button>
-        <button value="ok" class="primary">Salvar</button>
-      </div>
-    </form>
-  </dialog>
 
   <dialog id="dcb-dialog" class="merge-dialog">
     <form method="dialog" id="dcb-form" autocomplete="off">

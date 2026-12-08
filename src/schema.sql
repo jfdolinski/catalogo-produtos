@@ -595,3 +595,57 @@ UPDATE dcb d SET stripe = x.v FROM (
   WHERE p.med_stripe <> '' ORDER BY pd.dcb_id, p.updated_at DESC) x
 WHERE d.id = x.dcb_id AND d.stripe = '';
 UPDATE products SET med_controlled = '', med_stripe = '' WHERE med_controlled <> '' OR med_stripe <> '';
+
+-- Tributação por NCM e estado: o NCM não tem tributação própria, cada estado tem a sua (regras atuais e reforma).
+-- O produto guarda só o NCM e a origem; o ERP baixa as tabelas (NCM e regras por estado) e relaciona do lado dele.
+ALTER TABLE ncm_rules ADD COLUMN IF NOT EXISTS cest text NOT NULL DEFAULT '';
+-- Uma vez (marcada em settings): leva para as regras de cada estado o que estava no NCM, na regra "todos os estados",
+-- o CEST mais comum dos produtos do NCM e o valor mais comum das exceções dos produtos. Só preenche campo vazio.
+-- Os valores antigos continuam nas colunas de origem (products.cest, ncm.*, product_tax_uf), sem uso.
+DO $$
+DECLARE
+  ufs text[] := ARRAY['AC','AL','AM','AP','BA','CE','DF','ES','GO','MA','MG','MS','MT','PA','PB','PE','PI','PR','RJ','RN','RO','RR','RS','SC','SE','SP','TO'];
+  ncm_fields text[] := ARRAY['cest','cst_ipi','ipi_rate','cst_pis','pis_rate','cst_cofins','cofins_rate',
+    'cst_ibs_cbs','c_class_trib','ibs_uf_rate','ibs_uf_reduction','ibs_mun_rate','ibs_mun_reduction','cbs_rate','cbs_reduction','cst_is','c_class_trib_is','is_rate','is_specific'];
+  rule_fields text[] := ARRAY['cest','cfop','cst_icms','icms_rate','icms_reduction','fcp_rate','mva','icms_st_rate','cst_ipi','ipi_rate','cst_pis','pis_rate','cst_cofins','cofins_rate',
+    'cst_ibs_cbs','c_class_trib','ibs_uf_rate','ibs_uf_reduction','ibs_mun_rate','ibs_mun_reduction','cbs_rate','cbs_reduction','cst_is','c_class_trib_is','is_rate','is_specific'];
+  exc_fields text[] := ARRAY['cfop','cst_icms','icms_rate','icms_reduction','fcp_rate','mva','icms_st_rate','cst_pis','pis_rate','cst_cofins','cofins_rate',
+    'cst_ibs_cbs','c_class_trib','ibs_uf_rate','ibs_uf_reduction','ibs_mun_rate','ibs_mun_reduction','cbs_rate','cbs_reduction','cst_is','c_class_trib_is','is_rate','is_specific'];
+  f text;
+BEGIN
+  IF EXISTS (SELECT 1 FROM settings WHERE key = 'migracao_tributacao_ncm_uf') THEN RETURN; END IF;
+  -- Os 27 estados para todo NCM que tinha algum dado
+  INSERT INTO ncm_rules (ncm_id, uf, class_id)
+  SELECT n.id, u.uf, 0 FROM ncm n CROSS JOIN unnest(ufs) AS u(uf)
+  WHERE n.cest <> '' OR n.cst_ipi <> '' OR n.ipi_rate <> '' OR n.cst_pis <> '' OR n.pis_rate <> '' OR n.cst_cofins <> '' OR n.cofins_rate <> ''
+     OR n.cst_ibs_cbs <> '' OR n.c_class_trib <> '' OR n.ibs_uf_rate <> '' OR n.ibs_uf_reduction <> '' OR n.ibs_mun_rate <> '' OR n.ibs_mun_reduction <> ''
+     OR n.cbs_rate <> '' OR n.cbs_reduction <> '' OR n.cst_is <> '' OR n.c_class_trib_is <> '' OR n.is_rate <> '' OR n.is_specific <> ''
+     OR EXISTS (SELECT 1 FROM ncm_rules r WHERE r.ncm_id = n.id)
+     OR EXISTS (SELECT 1 FROM products p WHERE p.ncm = n.code AND p.cest <> '')
+     OR EXISTS (SELECT 1 FROM products p JOIN product_tax_uf e ON e.product_id = p.id WHERE p.ncm = n.code)
+  ON CONFLICT (ncm_id, uf, class_id) DO NOTHING;
+  -- Regra "todos os estados" (uf vazio), depois os dados do próprio NCM
+  FOREACH f IN ARRAY rule_fields LOOP
+    EXECUTE format('UPDATE ncm_rules r SET %1$I = g.%1$I FROM ncm_rules g WHERE g.ncm_id = r.ncm_id AND g.uf = '''' AND g.class_id = 0
+      AND r.uf <> '''' AND r.class_id = 0 AND r.%1$I = '''' AND g.%1$I <> ''''', f);
+  END LOOP;
+  FOREACH f IN ARRAY ncm_fields LOOP
+    EXECUTE format('UPDATE ncm_rules r SET %1$I = n.%1$I FROM ncm n WHERE n.id = r.ncm_id AND r.uf <> '''' AND r.class_id = 0 AND r.%1$I = '''' AND n.%1$I <> ''''', f);
+  END LOOP;
+  -- CEST mais comum entre os produtos do NCM
+  UPDATE ncm_rules r SET cest = x.cest FROM (
+    SELECT DISTINCT ON (ncm) ncm, cest FROM (SELECT ncm, cest, count(*) AS n FROM products WHERE ncm <> '' AND cest <> '' GROUP BY ncm, cest) c
+    ORDER BY ncm, n DESC, cest) x JOIN ncm n ON n.code = x.ncm
+  WHERE r.ncm_id = n.id AND r.uf <> '' AND r.class_id = 0 AND r.cest = '';
+  -- Valor mais comum das exceções dos produtos, em cada NCM e estado
+  FOREACH f IN ARRAY exc_fields LOOP
+    EXECUTE format('UPDATE ncm_rules r SET %1$I = x.v FROM (
+        SELECT DISTINCT ON (n.id, e.uf) n.id AS ncm_id, e.uf, e.%1$I AS v FROM product_tax_uf e JOIN products p ON p.id = e.product_id JOIN ncm n ON n.code = p.ncm
+        WHERE e.%1$I <> '''' GROUP BY n.id, e.uf, e.%1$I ORDER BY n.id, e.uf, count(*) DESC, e.%1$I) x
+      WHERE r.ncm_id = x.ncm_id AND r.uf = x.uf AND r.class_id = 0 AND r.%1$I = ''''', f);
+  END LOOP;
+  -- Sem estado ou com classificação não existe mais; regra sem nenhum valor não serve
+  DELETE FROM ncm_rules WHERE uf = '' OR class_id <> 0;
+  EXECUTE 'DELETE FROM ncm_rules WHERE ' || (SELECT string_agg(format('%I = ''''', x), ' AND ') FROM unnest(rule_fields) AS x) || ' AND notes = ''''';
+  INSERT INTO settings (key, value) VALUES ('migracao_tributacao_ncm_uf', to_char(now(), 'YYYY-MM-DD HH24:MI:SS'));
+END $$;

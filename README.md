@@ -285,45 +285,37 @@ O **nome** fica no cabeçalho, sempre visível. O restante é dividido em abas:
 | Imagens | Envio, ordem, imagem principal e prazo das imagens |
 | Códigos de barras | Um ou mais códigos por produto |
 | Dados gerais | Marca, fabricante, categoria, SKU, unidade de medida, quantidade na embalagem, pesos (kg), medidas (cm), descrição e situação |
-| Tributação | NCM, classificação, origem, tributação resultante por estado, exceção só do produto e observações |
-| Medicamento | Princípios ativos (DCB) com concentração, registro no MS, tipo, tarja, controle especial, forma farmacêutica, classe terapêutica e apresentação |
+| Tributação | Tipo (produto ou serviço), NCM (ou NBS) e origem; abaixo, só para leitura, a tributação do NCM em cada estado |
+| Medicamento | Princípios ativos (DCB) com concentração e registro no MS. Tarja e controle especial vêm da DCB |
 | Links e histórico | Links para outros sistemas e histórico de mesclagens |
 
 - Números aceitam vírgula, e NCM, CEST, CFOP e registro aceitam pontuação; tudo é gravado normalizado.
 - Enviar, mover ou excluir imagens não apaga o que foi digitado e ainda não salvo nas outras abas.
-- A API (`/api/v1/...`) devolve os campos novos, incluindo os de **tributação**, além de `is_medicine` e `actives`.
+- A API (`/api/v1/...`) devolve os campos novos, além de `is_medicine` e `actives`. Da tributação, o produto traz só `ncm` (ou `nbs`) e `tax_origin`.
   A página pública e a consulta mostram os dados do medicamento, mas não os de tributação.
 - A busca de produtos também encontra pelo princípio ativo.
 
-## NCM e regras tributárias
+## NCM e tributação por estado
 
-Tela **NCM** (permissão "NCM e regras tributárias"). A tributação é configurada no NCM, e o produto a recebe ao ser vinculado.
-Quem cadastra produtos consulta as opções, mas só quem tem a permissão altera NCM, regras e classificações.
+Tela **NCM e NBS** (permissão "NCM e regras tributárias").
 
-- **NCM:** código, descrição, CEST e tributos federais padrão (IPI, PIS e COFINS).
-- **Classificações tributárias:** nome, código interno, CST do IBS/CBS e cClassTrib. Servem para separar produtos do mesmo
-  NCM com tributação diferente, como lista positiva/negativa, monofásico ou ST.
-- **Regras do NCM:** por estado (ou todos) e por classificação (ou todas), com CFOP, CST/CSOSN, ICMS, redução da base, FCP,
-  MVA, ICMS-ST e, se preciso, federais e IBS/CBS. Uma regra pode ser criada para vários estados de uma vez.
-- **Produto:** na aba Tributação, escolha o NCM e a classificação. A tabela mostra, por estado, o valor de cada campo e de onde ele vem.
-  Em massa: **Edição em massa** aceita NCM e classificação. Os filtros `no_ncm` e `ncm_unregistered` listam os que faltam.
+- **O NCM não tem tributação própria.** Cada NCM tem uma regra por estado, com as regras atuais e as da reforma:
+  CEST, CFOP, CST/CSOSN, ICMS, redução da base, FCP, MVA, ICMS-ST, IPI, PIS, COFINS, IBS/CBS (CST, cClassTrib, alíquotas e reduções) e IS.
+  Estado sem regra não tem tributação para aquele NCM.
+- **O produto guarda só o NCM** (ou a NBS, se for serviço) **e a origem.** A aba Tributação mostra, só para leitura, o NCM em todos os estados,
+  com o link "Editar na tela NCM" para quem tem a permissão. Não existe exceção por produto nem classificação tributária.
+- **Preencher estados:** grava os campos preenchidos nos estados marcados (ou nos 27), criando a regra que falta. Nos estados que já têm regra,
+  só os campos preenchidos mudam; os outros continuam.
+- **ERP:** baixa as tabelas e relaciona com os produtos pelo NCM:
+  - `GET /api/v1/ncm`: cada NCM ativo com `states` (um objeto por estado). `?uf=PR` traz só um estado.
+  - `GET /api/v1/ncm.csv`: uma linha por NCM e estado (NCM sem regra sai com `uf` vazio).
+  - `GET /api/v1/nbs`: cada NBS ativa com os valores dela e as alíquotas por município.
+  - Contam no consumo da chave, como as outras chamadas.
+- **Serviços (NBS):** continuam com a NBS e as alíquotas por município (código IBGE).
 
-**Como o valor é montado:** campo a campo, do mais geral para o mais específico; campo vazio herda do nível anterior, e `0` é um valor.
-
-1. NCM
-2. Classificação (campos da reforma)
-3. Regra de todos os estados
-4. Regra de todos os estados com a classificação
-5. Regra do estado
-6. Regra do estado com a classificação
-7. Exceção do produto (vale em todos os estados)
-8. Exceção do produto no estado (criada pela importação de NFC-e; pode ser removida na aba Tributação)
-
-O estado de cada regra é um só: a regra não diferencia origem e destino nem operação interna e interestadual.
-
-**Reforma tributária:** NCM, classificação, regra e exceção do produto têm CST do IBS/CBS, cClassTrib, IBS estadual, IBS municipal e CBS
-com as reduções, além de CST, cClassTrib, alíquota e valor específico do IS. O valor é único por camada: não há vigência por data, e o IBS
-municipal é guardado por estado, não por município.
+**Mudança de 12/2026:** a tributação que estava no NCM, na regra "todos os estados" e nas exceções dos produtos foi levada para a regra de cada
+estado (só onde o campo estava vazio; nas exceções, o valor mais comum). O CEST passou a ser o mais comum entre os produtos do NCM.
+Os valores antigos continuam nas colunas de origem (`products.cest`, `ncm.*`, `product_tax_uf`), sem uso.
 
 **Importação de NFC-e** (Atualização > **Importar XML**; permissão "Atualização"): `.xml` soltos ou `.zip`, com prévia antes de gravar.
 
@@ -331,16 +323,16 @@ municipal é guardado por estado, não por município.
   exclui a nota que vier no mesmo envio.
 - O estado é o do emitente. O produto é localizado pelo GTIN (`cEAN` ou `cEANTrib`); item sem GTIN válido fica de fora.
 - De cada produto fica o dado da nota mais recente por estado e emitente; nota antiga não desfaz a recente. Entre emitentes vale a maioria.
-- Em cada NCM + classificação + estado, o valor da maioria vai para a regra e quem difere recebe exceção no estado. Só o que as notas enviadas
-  alcançam é alterado; outros NCMs e estados continuam como estão.
-- O produto recebe NCM, CEST, origem, registro no MS, unidade e a marca de medicamento. O nome só muda se for o provisório.
+- **Tributação:** em cada NCM e estado, o valor da maioria dos produtos (incluindo o CEST) vai para a regra do NCM naquele estado.
+  Produto com nota diferente segue a regra do NCM e só é contado na prévia. NCM não cadastrado não recebe tributação (a prévia avisa).
+  Só o que as notas enviadas alcançam é alterado; outros NCMs e estados continuam como estão.
+- O produto recebe NCM, origem, registro no MS, unidade e a marca de medicamento. O nome só muda se for o provisório.
 - Tributos de IBS, CBS e IS vêm dos grupos `IBSCBS` e `IS`, quando existem. O XML e os dados do consumidor não são guardados.
-- Opções: criar produtos novos (ligada), atualizar tributos diferentes (ligada), trocar NCM, CEST, origem e registro já preenchidos (desligada)
-  e usar ICMS, PIS e COFINS de emitente do Simples (desligada; esses valores não servem de regra para os demais regimes).
+- Opções: criar produtos novos (ligada), atualizar a tributação do NCM no estado (ligada), trocar NCM, origem e registro já preenchidos
+  (desligada) e usar ICMS, PIS e COFINS de emitente do Simples (desligada; esses valores não servem de regra para os demais regimes).
 
 Rotas: `POST /api/admin/xml-import/start` (multipart, campo `files`), `GET /api/admin/xml-import` (situação e prévia),
-`POST /api/admin/xml-import/plan` (opções), `POST /api/admin/xml-import/apply` `{ id }`, `DELETE /api/admin/xml-import`;
-`DELETE /api/admin/products/{id}/tax-uf/{uf}` remove a exceção no estado.
+`POST /api/admin/xml-import/plan` (opções), `POST /api/admin/xml-import/apply` `{ id }`, `DELETE /api/admin/xml-import`.
 
 **Fontes oficiais para atualizar as listas:**
 - NCM: tabela JSON do Siscomex (`portalunico.siscomex.gov.br/classif/api/publico/nomenclatura/download/json`).
@@ -348,11 +340,13 @@ Rotas: `POST /api/admin/xml-import/start` (multipart, campo `files`), `GET /api/
 
 **Importação por planilha** (aba **Importar planilha**; CSV ou XLSX, até 50 mil linhas, com prévia antes de gravar):
 
-- **Cadastro de NCM:** colunas `ncm` e `descricao` (obrigatória nos novos), e opcionais `cest`, `cst_ipi`, `ipi`, `cst_pis`, `pis`,
-  `cst_cofins`, `cofins` e `observacoes`. Linhas de capítulo ou posição (menos de 7 dígitos) são ignoradas. Regras por estado não são importadas.
-- **Vínculo dos produtos:** colunas `codigo_barras` (ou `sku`) e ao menos uma destas: `ncm`, `classificacao` (nome ou código) e `origem` (0 a 8).
+- **Cadastro de NCM e tributação por estado:** colunas `ncm` e `descricao` (obrigatória nos novos); opcional `uf` (sem ela, os valores valem
+  para os 27 estados; o mesmo NCM pode vir em uma linha por estado) e os valores: `cest`, `cfop`, `cst_icms`, `icms`, `reducao_icms`, `fcp`,
+  `mva`, `icms_st`, `cst_ipi`, `ipi`, `cst_pis`, `pis`, `cst_cofins`, `cofins`, `cst_ibs_cbs`, `cclasstrib`, `ibs_uf`, `ibs_mun`, `cbs` e
+  `observacoes`. Linhas de capítulo ou posição (menos de 7 dígitos) são ignoradas.
+- **Vínculo dos produtos:** colunas `codigo_barras` (ou `sku`) e ao menos uma destas: `ncm` e `origem` (0 a 8).
   - Produto não encontrado não é criado, e vincular não renova o prazo de atualização do cadastro.
-  - Opções: vincular mesmo com NCM não cadastrado (ligada) e criar as classificações que faltam (desligada).
+  - Opção: vincular mesmo com NCM não cadastrado (ligada).
   - Vários códigos do mesmo produto na planilha são aceitos se os valores forem iguais; se forem diferentes, a linha dá erro.
 - **Nas duas:**
   - célula vazia não apaga o valor atual;
@@ -363,14 +357,14 @@ Rotas: `POST /api/admin/xml-import/start` (multipart, campo `files`), `GET /api/
 - **Permissão:** "NCM e regras tributárias".
 
 Rotas: `POST /api/admin/ncm/import/preview` (multipart, campo `file`) e `/ncm/import/apply` `{ rows, update_existing }`;
-`POST /api/admin/ncm/link/preview` (multipart: `file`, `create_classes`, `link_unregistered`) e `/ncm/link/apply` `{ rows, create_classes, link_unregistered }`.
+`POST /api/admin/ncm/link/preview` (multipart: `file`, `link_unregistered`) e `/ncm/link/apply` `{ rows, link_unregistered }`.
 
 **Rotas:**
-- `GET /api/v1/products/{id}/tax?uf=SP` e `GET /api/v1/barcodes/{codigo}/tax?uf=SP` (públicas; não cadastram código desconhecido);
+- `GET /api/v1/ncm`, `/api/v1/ncm.csv` e `/api/v1/nbs` (tabelas para o ERP);
+- `GET /api/v1/products/{id}/tax?uf=SP` e `GET /api/v1/barcodes/{codigo}/tax?uf=SP`: o NCM do produto no estado e a origem (sem `uf`, todos os estados em `states`);
 - `GET` / `POST /api/admin/ncm`, `GET` / `PUT` / `DELETE /api/admin/ncm/{id}`;
-- `POST /api/admin/ncm/{id}/rules` `{ ufs: ["SP", "RJ"], class_id, ... }` (`ufs: [""]` = todos os estados), `PUT` / `DELETE /api/admin/ncm/rules/{id}`;
-- `GET` / `POST /api/admin/tax-classes`, `PUT` / `DELETE /api/admin/tax-classes/{id}`;
-- `POST /api/admin/tax/resolve` `{ ncm, tax_class_id, uf, overrides }`.
+- `POST /api/admin/ncm/{id}/rules` `{ ufs: ["SP", "RJ"], ... }` (`ufs: ["*"]` = os 27; grava só os campos enviados), `PUT` / `DELETE /api/admin/ncm/rules/{id}`;
+- `POST /api/admin/tax/resolve` `{ ncm, uf }` (sem `uf`, todos os estados).
 
 ## DCB (princípios ativos)
 

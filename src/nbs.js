@@ -99,7 +99,22 @@ export async function resolveServiceTax({ nbs, taxClassId, ibge = '', product = 
   };
 }
 
-export const productServiceTax = async (p, ibge) => resolveServiceTax({ nbs: p.nbs, taxClassId: p.tax_class_id, ibge, product: p });
+// O produto de serviço guarda só a NBS: a tributação vem da NBS e do município
+export const productServiceTax = async (p, ibge) => resolveServiceTax({ nbs: p.nbs, ibge });
+
+// Tabela inteira para o ERP: cada NBS com os valores dela e as regras por município (código IBGE; '' = todos os municípios)
+export async function nbsTable() {
+  const rows = await db.prepare('SELECT * FROM nbs WHERE active = 1 ORDER BY code').all();
+  const rules = await db.prepare('SELECT * FROM nbs_rules ORDER BY nbs_id, ibge').all();
+  const byNbs = new Map();
+  for (const r of rules) {
+    if (!byNbs.has(r.nbs_id)) byNbs.set(r.nbs_id, []);
+    byNbs.get(r.nbs_id).push({ ibge: r.ibge, uf: r.ibge ? ibgeUf(r.ibge) : '', municipality: r.municipality,
+      ...Object.fromEntries(NBS_RULE_FIELDS.map((f) => [f, r[f]])), notes: r.notes, updated_at: iso(r.updated_at) });
+  }
+  return rows.map((n) => ({ code: n.code, description: n.description, ...Object.fromEntries(NBS_FIELDS.map((f) => [f, n[f]])), notes: n.notes,
+    updated_at: iso(n.updated_at), municipalities: byNbs.get(n.id) ?? [] }));
+}
 
 // ---- Cadastro -------------------------------------------------------------------
 

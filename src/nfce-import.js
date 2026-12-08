@@ -14,7 +14,7 @@ import { cleanProductField } from './text.js';
 import { db, STATE_TAX_FIELDS, mapSeries } from './db.js';
 import { HttpError, tx } from './business.js';
 import { analyzeBarcode } from './barcode.js';
-import { RATES, RULE_FIELDS, PRODUCT_OVERRIDES, LABELS, UFS, fiscalValue } from './tax.js';
+import { RATES, LABELS, UFS, fiscalValue } from './tax.js';
 
 const MAX_XML_BYTES = 5 * 1024 * 1024;
 const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
@@ -327,7 +327,7 @@ async function buildPlan(lines, opts, deps) {
   const getProduct = db.prepare('SELECT * FROM products WHERE id = ?');
   const skipNew = (key) => typeof key === 'string' && !opts.create_products;
   const products = [];
-  const productState = new Map(); // produto -> { ncm, classId, row }
+  const productState = new Map(); // produto -> { ncm, row }
 
   // Dados do cadastro: valem para o Brasil todo, então a maioria é contada entre todos os estados
   for (const [key, byUf] of obs) {
@@ -340,7 +340,7 @@ async function buildPlan(lines, opts, deps) {
     if (ncm.conflict) stats.conflicts++;
     const keepNcm = row?.ncm && !opts.replace_registry;
     const effectiveNcm = keepNcm || !ncm.value ? row?.ncm ?? '' : ncm.value;
-    productState.set(key, { ncm: effectiveNcm, classId: row?.tax_class_id ?? 0, row });
+    productState.set(key, { ncm: effectiveNcm, row });
     if (!touched.has(key)) continue;
 
     const changes = {};
@@ -354,7 +354,6 @@ async function buildPlan(lines, opts, deps) {
     const provisional = !row || row.name.startsWith(AUTO_NAME);
     if (provisional && name && (!row || row.name !== name)) changes.name = { from: row?.name ?? '', to: name };
     change('ncm', ncm.value);
-    change('cest', pick('cest').value);
     change('tax_origin', pick('origin').value);
     change('anvisa_registry', pick('anvisa').value);
     if (!row?.unit) change('unit', pick('unit').value, false);
@@ -368,30 +367,33 @@ async function buildPlan(lines, opts, deps) {
     if (n++ % 2000 === 0) await yieldLoop();
   }
 
-  // Tributação: consenso de cada produto em cada estado e agrupamento por NCM + classificação + estado
+  // Tributação: fica no NCM em cada estado. Consenso de cada produto no estado (suas notas) e, entre os produtos
+  // do mesmo NCM, vale o valor da maioria. O CEST também é do NCM no estado. Não há exceção por produto.
   const groups = new Map();
   const touchedPairs = new Set(pendingObs.map((o) => `${o.key}|${o.uf}`));
   const simplesIgnored = new Set();
+  const voteFields = ['cest', ...STATE_TAX_FIELDS];
+  const valueOf = (o, f) => (f === 'cest' ? o.data.cest || undefined : o.data.tax[f]);
   for (const [key, byUf] of obs) {
     const state = productState.get(key);
-    if (!state) continue;
+    if (!state?.ncm) continue;
     const perUf = new Map();
     for (const o of byUf.values()) {
       if (!perUf.has(o.uf)) perUf.set(o.uf, []);
       perUf.get(o.uf).push(o);
     }
     for (const [uf, list] of perUf) {
-      const gk = `${state.ncm}|${state.classId}|${uf}`;
-      if (!groups.has(gk)) groups.set(gk, { ncm: state.ncm, classId: state.classId, uf, voters: new Map(), touched: false });
+      const gk = `${state.ncm}|${uf}`;
+      if (!groups.has(gk)) groups.set(gk, { ncm: state.ncm, uf, voters: new Map(), touched: false });
       if (touchedPairs.has(`${key}|${uf}`)) groups.get(gk).touched = true;
       const values = {};
-      for (const f of STATE_TAX_FIELDS) {
-        const usable = list.filter((o) => o.data.tax[f] !== undefined && (opts.use_simples || !o.simples || !SIMPLES_ONLY_NORMAL.has(f)));
+      for (const f of voteFields) {
+        const usable = list.filter((o) => valueOf(o, f) !== undefined && (opts.use_simples || !o.simples || !SIMPLES_ONLY_NORMAL.has(f)));
         if (!usable.length) {
-          if (touchedPairs.has(`${key}|${uf}`) && list.some((o) => o.simples && o.data.tax[f] !== undefined)) simplesIgnored.add(`${key}|${uf}`);
+          if (touchedPairs.has(`${key}|${uf}`) && list.some((o) => o.simples && valueOf(o, f) !== undefined)) simplesIgnored.add(`${key}|${uf}`);
           continue;
         }
-        const m = majority(usable.map((o) => ({ value: o.data.tax[f], at: o.at })));
+        const m = majority(usable.map((o) => ({ value: valueOf(o, f), at: o.at })));
         if (m.conflict) stats.conflicts++;
         values[f] = m.value;
       }
@@ -401,68 +403,41 @@ async function buildPlan(lines, opts, deps) {
   }
 
   const ncmByCode = db.prepare('SELECT * FROM ncm WHERE code = ?');
-  const ruleRows = db.prepare('SELECT * FROM ncm_rules WHERE ncm_id = ? AND uf IN (?, \'\') AND class_id IN (?, 0) ORDER BY uf <> \'\', class_id <> 0');
-  const classById = db.prepare('SELECT * FROM tax_classes WHERE id = ?');
-  const stateRow = db.prepare('SELECT * FROM product_tax_uf WHERE product_id = ? AND uf = ?');
-  const inherit = db.prepare('SELECT COUNT(*) AS n FROM products WHERE ncm = ? AND COALESCE(tax_class_id, 0) = ?');
+  const ruleOf = db.prepare("SELECT * FROM ncm_rules WHERE ncm_id = ? AND uf = ? AND class_id = 0");
+  const productsOfNcm = db.prepare('SELECT COUNT(*) AS n FROM products WHERE ncm = ?');
   const rules = [];
-  const exceptions = new Map();
-  const addException = (key, uf, f, from, to) => {
-    const k = `${key}|${uf}`;
-    if (!exceptions.has(k)) exceptions.set(k, { key, uf, changes: {} });
-    exceptions.get(k).changes[f] = { from, to };
-  };
+  const disagree = new Set();
+  const unregistered = new Set();
 
   stats.simples_ignored = simplesIgnored.size;
   for (const g of groups.values()) {
-    // Só o que as notas enviadas alcançam: ajuste manual em outro NCM ou estado continua como está
+    // Só o que as notas enviadas alcançam: o que foi ajustado em outro NCM ou estado continua como está
     if (!g.touched) continue;
-    const ncm = g.ncm ? await ncmByCode.get(g.ncm) : null;
-    const cls = g.classId ? await classById.get(g.classId) : null;
-    const layers = ncm ? await ruleRows.all(ncm.id, g.uf, g.classId) : [];
-    const own = layers.find((r) => r.uf === g.uf && r.class_id === g.classId) ?? null;
+    const ncm = await ncmByCode.get(g.ncm);
+    if (!ncm) { unregistered.add(g.ncm); continue; }
+    const own = await ruleOf.get(ncm.id, g.uf);
     const ruleChanges = {};
-    for (const f of STATE_TAX_FIELDS) {
+    for (const f of voteFields) {
       const votes = [...g.voters.values()].filter((v) => v[f] !== undefined).map((v) => ({ value: v[f], at: 0 }));
       if (!votes.length) continue;
-      // Valor que vale hoje antes do produto: NCM -> classificação -> regras, da mais geral para a mais específica
-      let inherited = ncm?.[f] ?? '';
-      if (cls?.[f]) inherited = cls[f];
-      for (const r of layers) if (r !== own && r[f]) inherited = r[f];
-      const current = own?.[f] || inherited;
+      const current = own?.[f] ?? '';
+      const { value } = majority(votes);
       let ruleValue = current;
-      if (ncm && RULE_FIELDS.includes(f)) {
-        const { value } = majority(votes);
-        if (!same(f, value, current)) {
-          if (opts.replace_tax || !current) { ruleChanges[f] = { from: current, to: value }; ruleValue = value; } else stats.kept_different++;
-        }
+      if (!same(f, value, current)) {
+        if (opts.replace_tax || !current) { ruleChanges[f] = { from: current, to: value }; ruleValue = value; } else stats.kept_different++;
       }
-      for (const [key, v] of g.voters) {
-        if (v[f] === undefined) continue;
-        // Produto sem nota neste lote só muda se a regra do grupo mudou e ele deixaria de seguir a própria nota
-        if (!touchedPairs.has(`${key}|${g.uf}`) && !ruleChanges[f]) continue;
-        const state = productState.get(key);
-        const global = PRODUCT_OVERRIDES.includes(f) ? state.row?.[f] ?? '' : '';
-        const base = global || ruleValue;
-        const exception = typeof key === 'number' ? (await stateRow.get(key, g.uf))?.[f] ?? '' : '';
-        if (same(f, v[f], base)) {
-          if (exception && !same(f, exception, v[f]) && opts.replace_tax) addException(key, g.uf, f, exception, '');
-          continue;
-        }
-        const effective = exception || base;
-        if (same(f, v[f], effective)) continue;
-        if (opts.replace_tax || !effective) addException(key, g.uf, f, effective, v[f]);
-        else stats.kept_different++;
-      }
+      // Produto cuja nota diz outra coisa segue a regra do NCM: só é contado, para conferência
+      for (const [key, v] of g.voters) if (v[f] !== undefined && !same(f, v[f], ruleValue) && touchedPairs.has(`${key}|${g.uf}`)) disagree.add(key);
     }
     if (Object.keys(ruleChanges).length) {
-      const covered = (await inherit.get(g.ncm, g.classId)).n;
-      rules.push({ ncm: g.ncm, ncm_id: ncm.id, description: ncm.description, uf: g.uf, class_id: g.classId, class_name: cls?.name ?? '', rule_id: own?.id ?? null, changes: ruleChanges, products: covered });
+      rules.push({ ncm: g.ncm, ncm_id: ncm.id, description: ncm.description, uf: g.uf, rule_id: own?.id ?? null, changes: ruleChanges, products: (await productsOfNcm.get(g.ncm)).n });
     }
     if (n++ % 200 === 0) await yieldLoop();
   }
+  stats.products_disagree = disagree.size;
+  stats.ncm_unregistered = unregistered.size;
 
-  return { products, rules, exceptions: [...exceptions.values()], observations: pendingObs, stats };
+  return { products, rules, observations: pendingObs, stats };
 }
 
 function labelChanges(changes) {
@@ -485,17 +460,10 @@ async function previewOf(job, plan) {
       products_created: created,
       products_updated: plan.products.length - created,
       rules: plan.rules.length,
-      exceptions: plan.exceptions.length,
       ...plan.stats,
     },
     products: plan.products.slice(0, SHOWN_ROWS).map((p) => ({ id: p.id, name: p.name, create: p.create, codes: p.codes, changes: labelChanges(p.changes) })),
-    rules: plan.rules.slice(0, SHOWN_ROWS).map((r) => ({ ncm: r.ncm, description: r.description, uf: r.uf, class_name: r.class_name, products: r.products, changes: labelChanges(r.changes) })),
-    exceptions: await mapSeries(plan.exceptions.slice(0, SHOWN_ROWS), async (e) => ({
-      id: typeof e.key === 'number' ? e.key : null,
-      name: await productName(e.key),
-      uf: e.uf,
-      changes: labelChanges(e.changes),
-    })),
+    rules: plan.rules.slice(0, SHOWN_ROWS).map((r) => ({ ncm: r.ncm, description: r.description, uf: r.uf, products: r.products, changes: labelChanges(r.changes) })),
     shown_limit: SHOWN_ROWS,
   };
 }
@@ -506,8 +474,8 @@ async function applyPlan(job, plan, deps, userName, companyId = null) {
   const { applyFields, autoRegister, findBarcode, insertBarcode, linkCompany } = deps;
   const ids = new Map();
   const realId = (key) => (typeof key === 'number' ? key : ids.get(key) ?? null);
-  const done = { products_created: 0, products_updated: 0, rules: 0, exceptions: 0, barcodes: 0 };
-  const total = plan.products.length + plan.rules.length + plan.exceptions.length + plan.observations.length + job.batch.documents.size;
+  const done = { products_created: 0, products_updated: 0, rules: 0, barcodes: 0 };
+  const total = plan.products.length + plan.rules.length + plan.observations.length + job.batch.documents.size;
   let progress = 0;
   // Blocos curtos: a API continua respondendo durante a gravação
   async function inChunks(list, fn) {
@@ -550,22 +518,10 @@ async function applyPlan(job, plan, deps, userName, companyId = null) {
     if (r.rule_id) {
       await db.prepare(`UPDATE ncm_rules SET ${cols.map((c) => `${c} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`).run(...vals, r.rule_id);
     } else {
-      await db.prepare(`INSERT INTO ncm_rules (ncm_id, uf, class_id, ${cols.join(', ')}) VALUES (?, ?, ?, ${cols.map(() => '?').join(', ')})`)
-        .run(r.ncm_id, r.uf, r.class_id, ...vals);
+      await db.prepare(`INSERT INTO ncm_rules (ncm_id, uf, class_id, ${cols.join(', ')}) VALUES (?, ?, 0, ${cols.map(() => '?').join(', ')})`)
+        .run(r.ncm_id, r.uf, ...vals);
     }
     done.rules++;
-  });
-
-  await inChunks(plan.exceptions, async e => {
-    const id = realId(e.key);
-    if (!id) return;
-    const cols = Object.keys(e.changes);
-    const vals = cols.map((f) => e.changes[f].to);
-    await db.prepare(`INSERT INTO product_tax_uf (product_id, uf, ${cols.join(', ')}) VALUES (?, ?, ${cols.map(() => '?').join(', ')})
-      ON CONFLICT(product_id, uf) DO UPDATE SET ${cols.map((c) => `${c} = excluded.${c}`).join(', ')}, updated_at = datetime('now')`).run(id, e.uf, ...vals);
-    // Sem nenhum campo próprio, a linha deixa de existir
-    await db.prepare(`DELETE FROM product_tax_uf WHERE product_id = ? AND uf = ? AND ${STATE_TAX_FIELDS.map((f) => `${f} = ''`).join(' AND ')}`).run(id, e.uf);
-    done.exceptions++;
   });
 
   await inChunks(plan.observations, async o => {

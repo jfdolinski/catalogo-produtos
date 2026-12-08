@@ -67,7 +67,7 @@ async function tryLogin(token, errorText = 'Sessão expirada; entre de novo') {
     $('#change-password').classList.toggle('hidden', r.user.master);
     if (r.user.master) $('#open-app-link').classList.add('hidden');
     applyRoute();
-    if (can('produtos') || can('atualizacao')) { loadList(); loadCategories(); window.loadTaxClasses?.(); }
+    if (can('produtos') || can('atualizacao')) { loadList(); loadCategories(); }
   } catch {
     showLogin(errorText);
   }
@@ -504,7 +504,7 @@ function keepHistory(p) {
 
 // Campos de texto das abas (nome, dados gerais, tributação e medicamento)
 const PRODUCT_TEXT_FIELDS = ['name', 'sku', 'brand', 'category', 'unit', 'description', 'manufacturer', 'gross_weight', 'net_weight', 'height', 'width', 'depth', 'pack_qty',
-  'tax_type', 'nbs', 'ncm', 'cest', 'cfop', 'tax_origin', 'cst_icms', 'icms_rate', 'cst_ipi', 'ipi_rate', 'cst_pis', 'pis_rate', 'cst_cofins', 'cofins_rate', 'tax_notes', ...REFORM_KEYS,
+  'tax_type', 'nbs', 'ncm', 'tax_origin',
   'anvisa_registry'];
 
 // Abas do cadastro: a escolhida continua aberta ao passar para o próximo produto
@@ -550,10 +550,8 @@ function fillForm(p) {
   for (const f of PRODUCT_TEXT_FIELDS) form.elements[f].value = p?.[f] ?? '';
   form.elements.active.checked = p ? p.active : true;
   form.elements.is_medicine.checked = !!p?.is_medicine;
-  form.elements.tax_class_id.value = p?.tax_class_id ?? '';
   form.elements.tax_type.value = p?.tax_type || 'product'; // novo produto começa como Produto
   window.syncTaxType?.();
-  window.syncTaxOverride?.();
   window.setActives?.(p?.actives || []);
   $('#barcode-rows').innerHTML = '';
   (p?.barcodes.length ? p.barcodes : [{}]).forEach(addBarcodeRow);
@@ -583,7 +581,6 @@ form.addEventListener('submit', async (e) => {
     ...Object.fromEntries(PRODUCT_TEXT_FIELDS.map((f) => [f, form.elements[f].value])),
     active: form.elements.active.checked,
     is_medicine: form.elements.is_medicine.checked,
-    tax_class_id: form.elements.tax_class_id.value || null,
     dcb: window.getActives?.() || [],
     barcodes: [...$('#barcode-rows').children]
       .map((r) => ({ code: $('.bc-code', r).value.trim(), type: $('.bc-type', r).value.trim(), note: $('.bc-note', r).value.trim() }))

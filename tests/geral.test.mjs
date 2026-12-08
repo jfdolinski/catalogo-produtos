@@ -20,7 +20,8 @@ try {
   ok('id inválido responde 400/404', [400, 404].includes((await api('GET', '/api/admin/products/abc')).s));
   ok('produto inexistente 404', (await api('GET', '/api/admin/products/999999')).s === 404);
   const upd = await api('PUT', `/api/admin/products/${p1.b.id}`, { name: 'Dipirona 500mg c/10', cbs_rate: '8,8', description: 'Linha 1\nLinha 2' });
-  ok('atualiza produto', upd.s === 200 && upd.b.name === 'Dipirona 500mg C/10' && upd.b.cbs_rate === '8.8' && !!upd.b.field_dates.name, upd.b.error ?? '');
+  // Tributação não fica no produto: campo fiscal enviado é ignorado
+  ok('atualiza produto', upd.s === 200 && upd.b.name === 'Dipirona 500mg C/10' && !('cbs_rate' in upd.b) && !('cest' in upd.b) && !!upd.b.field_dates.name, upd.b.error ?? '');
   const addBc = await api('POST', `/api/admin/products/${p1.b.id}/barcodes`, { code: C });
   ok('inclui código de barras', addBc.s === 201 && addBc.b.barcodes.length === 2);
   const delBc = await api('DELETE', `/api/admin/barcodes/${addBc.b.barcodes.find((b) => b.code === C).id}`);
@@ -54,7 +55,7 @@ try {
   const list = await (await fetch(`${base}/api/v1/products?limit=2&page=1`)).json();
   ok('lista pública paginada', list.total === 3 && list.items.length === 2);
   const tax = await (await fetch(`${base}/api/v1/products/${p1.b.id}/tax?uf=SP`)).json();
-  ok('tributação pública', tax.values.cbs_rate === '8.8' && tax.uf === 'SP', tax);
+  ok('tributação pública (NCM ainda sem cadastro)', tax.uf === 'SP' && tax.ncm.code === '30049069' && !tax.ncm.registered && tax.tax_origin === '0' && !Object.keys(tax.values).length, tax);
   const cons = await (await fetch(`${base}/api/consulta?q=dipirona`)).json();
   ok('consulta da tela pública (sem diferenciar maiúsculas)', cons.total === 1, cons);
   const cat = await fetch(`${base}/api/v1/catalog.json`, { headers: { 'Accept-Encoding': 'gzip' } });
@@ -230,6 +231,7 @@ try {
   ok('empresa com usuários não exclui', (await api('DELETE', `/api/admin/companies/${coB.b.id}`)).s === 409);
   const moved = await api('PUT', `/api/admin/users/${carla.b.id}`, { company_id: null });
   ok('Plataforma passa usuário para a Plataforma', moved.s === 200 && moved.b.company_id === null, moved.b);
+  ok('empresa vê a tributação na aba do produto', (await asAna('POST', '/api/admin/tax/resolve', { ncm: '30049069' })).s === 200);
   for (const login of ['ana.empresa', 'beto.outra', 'carla.empresa']) {
     const x = (await api('GET', '/api/admin/users')).b.items.find((y) => y.login === login);
     await api('DELETE', `/api/admin/users/${x.id}`);
@@ -237,20 +239,32 @@ try {
   await api('DELETE', `/api/admin/products/${anaProd.b.id}`);
   ok('empresa sem usuários exclui', (await api('DELETE', `/api/admin/companies/${coB.b.id}`)).s === 204);
 
-  // ---- NCM, regras e tributação
+  // ---- NCM e tributação por estado (o NCM não tem tributação própria)
   const ncm = await api('POST', '/api/admin/ncm', { code: '30049069', description: 'Medicamentos', cst_pis: '01', pis_rate: '1,65' });
-  ok('cria NCM', ncm.s === 201 && ncm.b.cst_pis === '01' && ncm.b.products === 1, ncm.b);
-  const cls = await api('POST', '/api/admin/tax-classes', { name: 'Lista positiva', cst_ibs_cbs: '200', c_class_trib: '200032', cbs_reduction: '60' });
-  ok('cria classificação', cls.s === 201 && cls.b.rules === 0, cls.b.error ?? '');
-  const rules = await api('POST', `/api/admin/ncm/${ncm.b.id}/rules`, { ufs: ['', 'SP', 'RJ'], icms_rate: '18', cfop: '5102' });
-  ok('cria regras para vários estados', rules.s === 201 && rules.b.created === 3 && rules.b.rule_list.length === 3, rules.b.error ?? '');
-  ok('regra repetida recusada', (await api('POST', `/api/admin/ncm/${ncm.b.id}/rules`, { ufs: ['SP'], icms_rate: '12' })).s === 409);
-  const spRule = rules.b.rule_list.find((r) => r.uf === 'SP');
+  ok('cria NCM (sem tributação própria)', ncm.s === 201 && !('cst_pis' in ncm.b) && ncm.b.products === 1, ncm.b);
+  ok('regra sem estado recusada', (await api('POST', `/api/admin/ncm/${ncm.b.id}/rules`, { ufs: [''], icms_rate: '18' })).s === 400);
+  const rules = await api('POST', `/api/admin/ncm/${ncm.b.id}/rules`, { ufs: ['SP', 'RJ'], icms_rate: '18', cfop: '5102', cest: '13.001.00' });
+  ok('preenche vários estados', rules.s === 201 && rules.b.rule_list.length === 2 && rules.b.rule_list[0].cest === '1300100', rules.b.error ?? rules.b);
+  const all = await api('POST', `/api/admin/ncm/${ncm.b.id}/rules`, { ufs: ['*'], cst_pis: '01', pis_rate: '1,65' });
+  ok('preenche os 27 sem apagar o resto', all.s === 201 && all.b.rule_list.length === 27 && all.b.rule_list.find((r) => r.uf === 'SP').icms_rate === '18'
+    && all.b.rule_list.find((r) => r.uf === 'AC').icms_rate === '', all.b.error ?? '');
+  const spRule = all.b.rule_list.find((r) => r.uf === 'SP');
   await api('PUT', `/api/admin/ncm/rules/${spRule.id}`, { icms_rate: '19,5' });
-  const resolved = await api('POST', '/api/admin/tax/resolve', { ncm: '30049069', uf: 'SP', tax_class_id: cls.b.id, product_id: p1.b.id });
-  ok('tributação em camadas', resolved.b.values.icms_rate === '19.5' && resolved.b.values.pis_rate === '1.65' && resolved.b.values.c_class_trib === '200032' && resolved.b.sources.icms_rate === 'Regra SP', resolved.b.values);
+  const resolved = await api('POST', '/api/admin/tax/resolve', { ncm: '30049069', uf: 'SP' });
+  ok('tributação do NCM no estado', resolved.b.values.icms_rate === '19.5' && resolved.b.values.pis_rate === '1.65' && resolved.b.values.cest === '1300100', resolved.b.values);
+  const allStates = await api('POST', '/api/admin/tax/resolve', { ncm: '30049069' });
+  ok('aba Tributação: todos os estados', allStates.b.states.length === 27 && allStates.b.missing_ufs.length === 0, allStates.b.missing_ufs);
+  const ptax = await (await fetch(`${base}/api/v1/products/${p1.b.id}/tax?uf=SP`)).json();
+  ok('tributação pública do produto vem do NCM', ptax.values.icms_rate === '19.5' && ptax.tax_origin === '0', ptax.values);
+  const dl = await (await fetch(`${base}/api/v1/ncm`)).json();
+  ok('ERP baixa NCM com as regras por estado', dl.items.find((n) => n.code === '30049069')?.states.SP.icms_rate === '19.5' && dl.fields.includes('cbs_rate'), dl.total);
+  const dlSp = await (await fetch(`${base}/api/v1/ncm?uf=SP`)).json();
+  ok('download de um estado', Object.keys(dlSp.items.find((n) => n.code === '30049069').states).join() === 'SP');
+  const ncmCsvText = await (await fetch(`${base}/api/v1/ncm.csv`)).text();
+  ok('download em CSV (uma linha por NCM e estado)', ncmCsvText.includes('"30049069";"Medicamentos";"SP";"1300100"') && ncmCsvText.split('\r\n').length > 27, ncmCsvText.slice(0, 200));
+  ok('ERP baixa NBS', Array.isArray((await (await fetch(`${base}/api/v1/nbs`)).json()).items));
   const ncmList = await api('GET', '/api/admin/ncm?q=medic');
-  ok('lista de NCM com contagens', ncmList.b.total === 1 && ncmList.b.items[0].rules === 3 && ncmList.b.items[0].products === 1, ncmList.b.items[0]);
+  ok('lista de NCM com contagens', ncmList.b.total === 1 && ncmList.b.items[0].rules === 27 && ncmList.b.items[0].products === 1, ncmList.b.items[0]);
   ok('NCM em uso não exclui', (await api('DELETE', `/api/admin/ncm/${ncm.b.id}`)).s === 409);
 
   // ---- DCB e princípios ativos
@@ -292,14 +306,17 @@ try {
   ok('prévia da planilha', ipv.s === 200 && ipv.b.summary.create === 1 && ipv.b.summary.update === 1, ipv.b.summary ?? ipv.b);
   const iap = await api('POST', '/api/admin/import/apply', { rows: ipv.b.rows, options: { create: true } });
   ok('importa planilha', iap.s === 200 && iap.b.summary.created === 1 && iap.b.summary.updated === 1, iap.b.summary ?? iap.b);
-  const npv = await upload('/api/admin/ncm/import/preview', [['file', 'n.csv', 'ncm;descricao;cst_cofins;cofins\n30049069;Medicamentos;1;7,6\n33049910;Cosméticos;;\n30;Capítulo\n']]);
-  ok('prévia de NCM', npv.s === 200 && npv.b.summary.create === 1 && npv.b.summary.update === 1 && npv.b.summary.skip === 1, npv.b.summary);
-  ok('importa NCM', (await api('POST', '/api/admin/ncm/import/apply', { rows: npv.b.rows })).s === 200 && (await api('GET', '/api/admin/ncm')).b.total === 2);
-  const lpv = await upload('/api/admin/ncm/link/preview', [['file', 'l.csv', `codigo_barras;ncm;classificacao\n${E};33049910;Lista positiva\n`]]);
+  const npv = await upload('/api/admin/ncm/import/preview', [['file', 'n.csv', 'ncm;descricao;uf;cst_cofins;cofins\n30049069;Medicamentos;PR;1;7,6\n30049069;Medicamentos;SC;1;7,6\n33049910;Cosméticos;;;\n33041000;Maquiagem;;01;3\n30;Capítulo;;;\n']]);
+  ok('prévia de NCM (uma linha por estado)', npv.s === 200 && npv.b.summary.create === 2 && npv.b.summary.update === 2 && npv.b.summary.skip === 1, npv.b.summary);
+  ok('importa NCM', (await api('POST', '/api/admin/ncm/import/apply', { rows: npv.b.rows })).s === 200 && (await api('GET', '/api/admin/ncm')).b.total === 3);
+  const imported = (await api('POST', '/api/admin/tax/resolve', { ncm: '30049069', uf: 'PR' })).b.values;
+  ok('planilha grava a regra do estado e mantém o resto', imported.cofins_rate === '7.6' && imported.pis_rate === '1.65', imported);
+  ok('planilha sem estado preenche os 27', (await api('POST', '/api/admin/tax/resolve', { ncm: '33041000' })).b.states.length === 27);
+  const lpv = await upload('/api/admin/ncm/link/preview', [['file', 'l.csv', `codigo_barras;ncm;origem\n${E};33049910;2\n`]]);
   ok('prévia de vínculo', lpv.s === 200 && lpv.b.summary.update === 1, lpv.b.summary ?? lpv.b);
   await api('POST', '/api/admin/ncm/link/apply', { rows: lpv.b.rows });
   const pe = (await (await fetch(`${base}/api/v1/barcodes/${E}`)).json());
-  ok('vínculo gravado', pe.ncm === '33049910' && pe.tax_class?.name === 'Lista positiva', [pe.ncm, pe.tax_class]);
+  ok('vínculo gravado', pe.ncm === '33049910' && pe.tax_origin === '2', [pe.ncm, pe.tax_origin]);
 
   // ---- PMC por estado
   const pmcCsv = `Barras;Descrição;Preço Fábrica;PMC;UF\n${E};Prod;10,50;14,52;PR\n${E};Prod;R$ 10,62;14,68;sp\n${E};Prod;;15,00;XX\n7890000000000;Nada;1;2;PR\n${E};Prod;1;;RJ\n`;
@@ -393,7 +410,7 @@ try {
   ok('tipo inválido recusado', (await api('POST', '/api/admin/products', { name: 'X', tax_type: 'outro' })).s === 400);
   const tCwb = await (await fetch(`${base}/api/v1/products/${svc.b.id}/tax?municipio=4106902`)).json();
   ok('serviço usa a alíquota do município', tCwb.type === 'service' && tCwb.values.iss_rate === '2' && tCwb.values.ibs_mun_rate === '0.5'
-    && tCwb.values.item_lc116 === '04.03' && tCwb.values.cst_pis === '01' && tCwb.municipality?.uf === 'PR' && tCwb.municipality?.name === 'Curitiba', tCwb);
+    && tCwb.values.item_lc116 === '04.03' && tCwb.values.cst_pis === undefined && tCwb.municipality?.uf === 'PR' && tCwb.municipality?.name === 'Curitiba', tCwb);
   const tOutro = await (await fetch(`${base}/api/v1/products/${svc.b.id}/tax?municipio=3304557`)).json();
   ok('outro município usa a regra geral', tOutro.values.iss_rate === '3' && tOutro.sources.iss_rate === 'Regra de todos os municípios', tOutro);
   const tProd = await (await fetch(`${base}/api/v1/barcodes/${E}/tax?uf=PR`)).json();

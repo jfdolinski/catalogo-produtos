@@ -19,7 +19,7 @@ try {
   const p = await api('POST', '/api/admin/products', { name: dirty, brand: '  Marca   X ', category: ' Cat  1', unit: ' CX  10', sku: ' SK  1 ', manufacturer: ' Lab   Y ', description: '  Linha  um  \r\n\r\n   Linha    dois ', tax_notes: ' Obs   a\n  Obs   b ', barcodes: [{ code: gtin('789100000001'), note: '  nota   de  codigo ' }] });
   ok('produto: nome', p.b.name === 'Dipirona 500mg com 20', p.b.name);
   ok('produto: outros campos', p.b.brand === 'Marca X' && p.b.category === 'Cat 1' && p.b.unit === 'CX 10' && p.b.sku === 'SK 1' && p.b.manufacturer === 'Lab Y', [p.b.brand, p.b.category, p.b.unit, p.b.sku, p.b.manufacturer]);
-  ok('produto: várias linhas mantidas, cada uma tratada', p.b.description === 'Linha um\n\nLinha dois' && p.b.tax_notes === 'Obs a\nObs b', [p.b.description, p.b.tax_notes]);
+  ok('produto: várias linhas mantidas, cada uma tratada', p.b.description === 'Linha um\n\nLinha dois', p.b.description);
   ok('código: observação', p.b.barcodes[0].note === 'nota de codigo', p.b.barcodes[0].note);
   const u = await api('PUT', `/api/admin/products/${p.b.id}`, { name: '   Novo    nome ' });
   ok('produto: atualização', u.b.name === 'Novo Nome', u.b.name);
@@ -47,8 +47,6 @@ try {
   // Outros cadastros
   const n = await api('POST', '/api/admin/ncm', { code: '30049069', description: '  Medicamentos   gerais ', notes: ' A  b ' });
   ok('NCM', n.b.description === 'Medicamentos gerais' && n.b.notes === 'A b', [n.b.description, n.b.notes]);
-  const c = await api('POST', '/api/admin/tax-classes', { name: '  Lista   positiva ' });
-  ok('classificação', c.b.name === 'Lista positiva', c.b.name);
   const d = await api('POST', '/api/admin/dcb', { name: '  Dipirona   monoidratada ', code: ' 123 ' });
   ok('DCB', d.b.name?.toLowerCase() === 'dipirona monoidratada', d.b.name);
   const co = await api('POST', '/api/admin/companies', { cnpj: '33000167000101', razao_social: '  Empresa    Teste   SA ', nome_fantasia: ' Fantasia   X ' });

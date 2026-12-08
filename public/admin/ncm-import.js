@@ -1,5 +1,5 @@
 // Tela NCM, aba "Importar planilha": cadastro de NCM e vínculo dos produtos, sempre com prévia antes de gravar.
-// Usa $, api, esc, fmtN, setMsg e as funções de ncm.js (loadNcm, loadTaxClasses, renderClasses).
+// Usa $, api, esc, fmtN, setMsg e as funções de ncm.js (loadNcm).
 const ti = { kind: 'ncm', rows: null, plan: null, summary: null };
 const TI_LABELS = { create: 'Novo', update: 'Atualizar', unchanged: 'Sem mudança', merged: 'Juntada (mesma NBS)', skip: 'Ignorado', not_found: 'Produto não encontrado', error: 'Erro' };
 const TI_CHIP = { create: 'create', update: 'update', unchanged: '', merged: '', skip: 'skip', not_found: 'skip', error: 'error' };
@@ -7,8 +7,8 @@ const TI_PROBLEMS = ['error', 'not_found', 'skip'];
 // Rota de cada tipo de importação (prévia e aplicação)
 const TI_PATH = { ncm: '/api/admin/ncm/import', link: '/api/admin/ncm/link', nbs: '/api/admin/nbs/import/nbs', 'nbs-rules': '/api/admin/nbs/import/rules' };
 const TI_HEAD = {
-  ncm: '<tr><th>Linha</th><th>Ação</th><th>NCM</th><th>Descrição</th><th>Observação</th></tr>',
-  link: '<tr><th>Linha</th><th>Ação</th><th>Código</th><th>Produto</th><th>NCM</th><th>Classificação</th><th>Origem</th><th>Observação</th></tr>',
+  ncm: '<tr><th>Linha</th><th>Ação</th><th>NCM</th><th>Descrição</th><th>Estados</th><th>Valores</th><th>Observação</th></tr>',
+  link: '<tr><th>Linha</th><th>Ação</th><th>Código</th><th>Produto</th><th>NCM</th><th>Origem</th><th>Observação</th></tr>',
   nbs: '<tr><th>Linha</th><th>Ação</th><th>NBS</th><th>Descrição</th><th>Item LC 116</th><th>ISS</th><th>Observação</th></tr>',
   'nbs-rules': '<tr><th>Linha</th><th>Ação</th><th>NBS</th><th>Código IBGE</th><th>Município</th><th>UF</th><th>ISS</th><th>IBS municipal</th><th>Observação</th></tr>',
 };
@@ -33,7 +33,7 @@ $('#ti-kind').addEventListener('change', () => {
 });
 
 // A prévia mostra o resultado com as opções escolhidas: mudou a opção, precisa de nova prévia
-for (const sel of ['#ti-unregistered', '#ti-create-classes']) {
+for (const sel of ['#ti-unregistered']) {
   $(sel).addEventListener('change', () => {
     if ($('#ti-preview').classList.contains('hidden')) return;
     $('#ti-preview').classList.add('hidden');
@@ -46,7 +46,6 @@ async function previewTaxFile(file) {
   const fd = new FormData();
   fd.append('file', file);
   if (ti.kind === 'link') {
-    fd.append('create_classes', String($('#ti-create-classes').checked));
     fd.append('link_unregistered', String($('#ti-unregistered').checked));
   }
   setMsg('#ti-msg', `Lendo ${file.name}…`, 'info');
@@ -72,11 +71,12 @@ function renderTiPreview() {
   const filter = $('#ti-filter').value;
   const list = filter ? ti.plan.filter((p) => p.action === filter) : ti.plan;
   const chip = (p) => `<span class="imp-chip ${TI_CHIP[p.action]}">${TI_LABELS[p.action]}</span>`;
-  const obs = (p) => esc(p.error || p.warning || (p.new_class ? `cria a classificação ${p.new_class}` : ''));
+  const obs = (p) => esc(p.error || p.warning || '');
   const pctv = (v) => (v ? `${String(v).replace('.', ',')}%` : '');
   const ROW = {
-    ncm: (p) => [esc(p.code), esc(p.description)],
-    link: (p) => [esc(p.ref), esc(p.name), esc(p.ncm), esc(p.tax_class), esc(p.tax_origin)],
+    ncm: (p) => [esc(p.code), esc(p.description), p.ufs?.length ? (p.ufs.length === 27 ? 'Todos' : esc(p.ufs.join(', '))) : '—',
+      esc(Object.entries(p.rule || {}).map(([k, v]) => `${k} ${v}`).join(' · '))],
+    link: (p) => [esc(p.ref), esc(p.name), esc(p.ncm), esc(p.tax_origin)],
     nbs: (p) => [esc(fmtNbsCode(p.code)), esc(p.description), esc(p.data?.item_lc116 ?? ''), pctv(p.data?.iss_rate)],
     'nbs-rules': (p) => [esc(fmtNbsCode(p.code)), esc(p.ibge), esc(p.municipality), esc(p.uf), pctv(p.data?.iss_rate), pctv(p.data?.ibs_mun_rate)],
   };
@@ -108,7 +108,7 @@ $('#ti-apply').addEventListener('click', async () => {
   try {
     const body = { rows: ti.rows };
     if (ti.kind === 'ncm' || ti.kind === 'nbs') body.update_existing = $('#ti-update').checked;
-    if (ti.kind === 'link') Object.assign(body, { create_classes: $('#ti-create-classes').checked, link_unregistered: $('#ti-unregistered').checked });
+    if (ti.kind === 'link') Object.assign(body, { link_unregistered: $('#ti-unregistered').checked });
     const r = await api('POST', `${TI_PATH[ti.kind]}/apply`, body);
     const S = r.summary;
     const parts = {
@@ -122,12 +122,9 @@ $('#ti-apply').addEventListener('click', async () => {
     if (S.not_found) parts.push(`${fmtN(S.not_found)} produto(s) não encontrado(s)`);
     if (S.skip) parts.push(`${fmtN(S.skip)} ignorada(s)`);
     if (S.error) parts.push(`${fmtN(S.error)} com erro`);
-    if (r.classes_created?.length) parts.push(`classificações criadas: ${r.classes_created.join(', ')}`);
     $('#ti-preview').classList.add('hidden');
     setMsg('#ti-msg', `Importação concluída: ${parts.join(', ')}.`);
     if (ti.kind.startsWith('nbs')) loadNbs(); else loadNcm();
-    await loadTaxClasses();
-    renderClasses();
   } catch (err) {
     setMsg('#ti-msg', err.message, 'error');
     btn.disabled = false;
@@ -136,11 +133,11 @@ $('#ti-apply').addEventListener('click', async () => {
 
 $('#ti-model-ncm').addEventListener('click', (e) => {
   e.preventDefault();
-  downloadCsv('modelo-ncm.csv', 'ncm;descricao;cest;cst_ipi;ipi;cst_pis;pis;cst_cofins;cofins;observacoes\r\n30049069;Outros medicamentos;1300100;53;0;01;2,1;01;9,9;\r\n');
+  downloadCsv('modelo-ncm.csv', 'ncm;descricao;uf;cest;cfop;cst_icms;icms;cst_ipi;ipi;cst_pis;pis;cst_cofins;cofins;observacoes\r\n30049069;Outros medicamentos;PR;1300100;5405;60;;53;0;01;2,1;01;9,9;\r\n30049069;Outros medicamentos;SC;1300100;5405;60;;53;0;01;2,1;01;9,9;\r\n');
 });
 $('#ti-model-link').addEventListener('click', (e) => {
   e.preventDefault();
-  downloadCsv('modelo-vinculo.csv', 'codigo_barras;ncm;classificacao;origem\r\n7891234567895;30049069;Lista positiva;0\r\n');
+  downloadCsv('modelo-vinculo.csv', 'codigo_barras;ncm;origem\r\n7891234567895;30049069;0\r\n');
 });
 $('#ti-model-nbs').addEventListener('click', (e) => {
   e.preventDefault();

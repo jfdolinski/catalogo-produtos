@@ -9,12 +9,12 @@ import { fileURLToPath } from 'node:url';
 import { db, IMAGES_DIR, ADMIN_TOKEN, SETTINGS_DEFAULTS, SECRET_SETTINGS, REFORM_FIELDS, getSettings, getSecret, getFlag, reloadSettings, mapSeries } from './db.js';
 import { generateProductImage, AI_PROVIDERS } from './ai-image.js';
 import { mountDcb, replaceProductDcb, activesOf, searchText, productControl } from './dcb.js';
-import { mountTax, productTax, checkUf, cleanNcmCode, checkTaxClass, fiscalValue } from './tax.js';
+import { mountTax, productTax, checkUf, cleanNcmCode, ncmTable, ncmCsv, RULE_FIELDS } from './tax.js';
 import { mountTaxImport } from './tax-import.js';
 import { mountNfceImport } from './nfce-import.js';
 import { mountPmcImport, productPmc } from './pmc-import.js';
 import { mountCompetitorPrices, mountPublicCompetitorPrices, productCompetitorPrices } from './competitor-prices.js';
-import { mountNbs, productServiceTax, checkIbge, cleanNbsCode } from './nbs.js';
+import { mountNbs, productServiceTax, checkIbge, cleanNbsCode, nbsTable } from './nbs.js';
 import { mountCatalog } from './catalog-cache.js';
 import { COMPANY_CITY_COLS } from './menor-preco.js';
 import { cleanBody, cleanField, cleanLine, cleanProductField } from './text.js';
@@ -68,7 +68,8 @@ function review(since, days) {
 
 // Campos das abas Dados gerais, Tributação e Medicamento (texto; números ficam com ponto decimal)
 const EXTRA_FIELDS = ['manufacturer', 'gross_weight', 'net_weight', 'height', 'width', 'depth', 'pack_qty',
-  'tax_type', 'nbs', 'ncm', 'cest', 'cfop', 'tax_origin', 'cst_icms', 'icms_rate', 'cst_ipi', 'ipi_rate', 'cst_pis', 'pis_rate', 'cst_cofins', 'cofins_rate', 'tax_notes', ...REFORM_FIELDS,
+  // Tributação: o produto guarda só o NCM (ou a NBS, se for serviço) e a origem; o resto vem do NCM em cada estado
+  'tax_type', 'nbs', 'ncm', 'tax_origin',
   'anvisa_registry'];
 // Tipo, forma, classe, apresentação e observações saíram da tela; tarja e controle especial vêm dos princípios ativos (DCB)
 
@@ -80,7 +81,6 @@ async function hydrate(products, base) {
   const fieldDates = [];
   const actives = [];
   const pending = new Set();
-  const taxClasses = new Map((await db.prepare('SELECT id, code, name FROM tax_classes').all()).map((c) => [c.id, c]));
   for (let i = 0; i < products.length; i += 500) {
     const ids = products.slice(i, i + 500).map((p) => p.id);
     const ph = ids.map(() => '?').join(',');
@@ -138,8 +138,6 @@ async function hydrate(products, base) {
       category: p.category,
       unit: p.unit,
       ...Object.fromEntries(EXTRA_FIELDS.map((f) => [f, p[f]])),
-      tax_class_id: p.tax_class_id ?? null,
-      tax_class: taxClasses.get(p.tax_class_id) ?? null,
       is_medicine: !!p.is_medicine,
       actives: (activesBy.get(p.id) || []).map(({ product_id, ...a }) => a),
       // Mais restritivo dos princípios ativos: com med_controlled preenchido o ERP exige os dados da receita
@@ -275,8 +273,8 @@ async function searchProducts({ page = 1, limit = 50, ...query }) {
 
 const PRODUCT_FIELDS = ['sku', 'name', 'description', 'brand', 'category', 'unit', ...EXTRA_FIELDS];
 const NUMBER_FIELDS = { gross_weight: 'Peso bruto', net_weight: 'Peso líquido', height: 'Altura', width: 'Largura', depth: 'Profundidade', pack_qty: 'Quantidade na embalagem' };
-const RATE_FIELDS = { icms_rate: 'Alíquota de ICMS', ipi_rate: 'Alíquota de IPI', pis_rate: 'Alíquota de PIS', cofins_rate: 'Alíquota de COFINS' };
-const DIGIT_FIELDS = { ncm: ['NCM', 8], cest: ['CEST', 7], cfop: ['CFOP', 4] };
+const RATE_FIELDS = {};
+const DIGIT_FIELDS = { ncm: ['NCM', 8] };
 
 // Números aceitam vírgula; NCM, CEST e CFOP aceitam pontos; cada erro diz o campo, porque ele pode estar em outra aba
 function checkExtraFields(out) {
@@ -293,7 +291,6 @@ function checkExtraFields(out) {
     out[f] = out[f].replace(/\D/g, '');
     if (out[f].length !== len) throw new HttpError(400, `${label}: informe ${len} dígitos`);
   }
-  for (const f of REFORM_FIELDS) if (out[f]) out[f] = fiscalValue(f, out[f]);
   if (out.tax_origin && !/^[0-8]$/.test(out.tax_origin)) throw new HttpError(400, 'Origem da mercadoria: use um código de 0 a 8');
   if ('tax_type' in out) {
     out.tax_type ||= 'product';
@@ -314,7 +311,6 @@ async function cleanProduct(body, partial) {
   if ('sku' in out && out.sku === '') out.sku = null;
   if (body.active !== undefined) out.active = body.active ? 1 : 0;
   if (body.is_medicine !== undefined) out.is_medicine = body.is_medicine ? 1 : 0;
-  if (body.tax_class_id !== undefined) out.tax_class_id = await checkTaxClass(body.tax_class_id);
   checkExtraFields(out);
   if (!partial && !out.name) throw new HttpError(400, 'O nome do produto é obrigatório');
   if (partial && 'name' in out && !out.name) throw new HttpError(400, 'O nome do produto é obrigatório');
@@ -573,6 +569,20 @@ pub.get('/api/v1/barcodes/:code/tax', async (req, res) => {
   const p = await db.prepare('SELECT p.* FROM products p JOIN barcodes b ON b.product_id = p.id WHERE b.code = ? AND p.active = 1').get(req.params.code.trim());
   if (!p) throw new HttpError(404, 'Código de barras não encontrado');
   res.json(await publicTax(p, req.query));
+});
+
+// Tabelas fiscais para o ERP baixar e relacionar com os produtos pelo NCM (ou NBS): ?uf=PR só um estado; .csv uma linha por NCM e estado
+pub.get(['/api/v1/ncm', '/api/v1/ncm.csv'], async (req, res) => {
+  const uf = checkUf(req.query.uf);
+  const items = await ncmTable({ uf });
+  res.set('Cache-Control', 'no-cache');
+  if (req.path.endsWith('.csv')) return res.type('text/csv; charset=utf-8').send(ncmCsv(items));
+  res.json({ generated_at: new Date().toISOString(), uf: uf || null, total: items.length, fields: RULE_FIELDS, items });
+});
+pub.get('/api/v1/nbs', async (_req, res) => {
+  res.set('Cache-Control', 'no-cache');
+  const items = await nbsTable();
+  res.json({ generated_at: new Date().toISOString(), total: items.length, items });
 });
 
 pub.get('/api/v1/categories', async (_req, res) => {
@@ -914,9 +924,7 @@ admin.post('/merge', async (req, res) => {
       for (const im of await db.prepare('SELECT id FROM images WHERE product_id = ? ORDER BY position, id').all(sid)) {
         await db.prepare('UPDATE images SET product_id = ?, position = ? WHERE id = ?').run(targetId, pos++, im.id);
       }
-      // Tributação por estado e dados de notas: o que o principal já tem continua valendo
-      await db.prepare(`UPDATE product_tax_uf SET product_id = ? WHERE product_id = ?
-        AND uf NOT IN (SELECT uf FROM product_tax_uf WHERE product_id = ?)`).run(targetId, sid, targetId);
+      // Dados de notas: o que o principal já tem continua valendo
       await db.prepare(`UPDATE product_pmc SET product_id = ? WHERE product_id = ?
         AND uf NOT IN (SELECT uf FROM product_pmc WHERE product_id = ?)`).run(targetId, sid, targetId);
       await db.prepare(`UPDATE product_competitor_prices c SET product_id = ? WHERE c.product_id = ?
@@ -1820,7 +1828,6 @@ admin.post('/bulk', async (req, res) => {
   for (const f of ['category', 'brand', 'manufacturer', 'unit']) if (typeof req.body.set?.[f] === 'string') set[f] = req.body.set[f].trim();
   if (typeof req.body.set?.active === 'boolean') set.active = req.body.set.active ? 1 : 0;
   if (typeof req.body.set?.ncm === 'string') set.ncm = req.body.set.ncm.trim() ? cleanNcmCode(req.body.set.ncm) : '';
-  if (req.body.set?.tax_class_id !== undefined) set.tax_class_id = await checkTaxClass(req.body.set.tax_class_id);
   const actions = req.body.actions || {};
   if (!Object.keys(set).length && !actions.resolve && !actions.confirm_images) throw new HttpError(400, 'Nenhuma alteração escolhida');
 

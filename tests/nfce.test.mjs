@@ -100,17 +100,18 @@ try {
   ok('itens com reforma', p.reform_items === 6, p.reform_items);
   ok('estados', p.ufs.map((u) => u.uf).sort().join() === 'PR,SC,SP', p.ufs.map((u) => u.uf));
   ok('prévia não grava', !(await tax(A, 'SP')).values.icms_rate);
+  ok('prévia conta produto com nota diferente da regra', p.summary.products_disagree >= 1 && !('exceptions' in p.summary), p.summary);
   ok('prévia não vaza consumidor', !JSON.stringify(j).includes('SECRETO') && !JSON.stringify(j).includes('12345678909'));
 
   await apply(j);
   const asp = await tax(A, 'SP'); const bsp = await tax(B, 'SP'); const csp = await tax(C, 'SP');
-  ok('regra de NCM em SP com a maioria', asp.values.icms_rate === '18' && asp.values.cst_icms === '00' && asp.sources.icms_rate.startsWith('Regra SP'), asp.values);
+  ok('regra de NCM em SP com a maioria (e o CEST)', asp.values.icms_rate === '18' && asp.values.cst_icms === '00' && asp.values.cest === '1300100', asp.values);
   ok('PIS e COFINS normalizados', asp.values.pis_rate === '1.65' && asp.values.cofins_rate === '7.6');
-  ok('produto divergente recebe exceção em SP', csp.values.cst_icms === '60' && csp.values.icms_rate === '0' && csp.values.cfop === '5405' && csp.sources.cst_icms === 'Exceção do produto em SP', csp.values);
+  ok('produto divergente segue a regra do NCM (sem exceção)', csp.values.cst_icms === '00' && csp.values.icms_rate === '18', csp.values);
   ok('reforma: IBS/CBS no NCM do estado', asp.values.ibs_uf_rate === '0.1' && asp.values.cbs_rate === '0.9' && asp.values.c_class_trib === '000001' && asp.values.cst_ibs_cbs === '000', asp.values);
-  ok('reforma: redução só no produto que tem', csp.values.ibs_uf_reduction === '60' && !bsp.values.ibs_uf_reduction, [csp.values.ibs_uf_reduction, bsp.values.ibs_uf_reduction]);
+  ok('reforma: vale a maioria do NCM no estado (redução de um produto só não entra)', !Number(csp.values.ibs_uf_reduction || 0) && !Number(bsp.values.ibs_uf_reduction || 0), [csp.values.ibs_uf_reduction, bsp.values.ibs_uf_reduction]);
   const apr = await tax(A, 'PR');
-  ok('outro estado com a própria alíquota', apr.values.icms_rate === '19.5' && apr.sources.icms_rate.startsWith('Regra PR'), apr.values);
+  ok('outro estado com a própria alíquota', apr.values.icms_rate === '19.5' && apr.uf === 'PR', apr.values);
   const asc = await tax(A, 'SC');
   ok('Simples não entra no ICMS/PIS por padrão', !asc.values.cst_icms && !asc.values.cst_pis, asc.values);
   ok('Simples ainda traz a reforma', asc.values.c_class_trib === '000001');
@@ -120,7 +121,7 @@ try {
   const fullA = (await api('GET', `/api/admin/products/${pA.id}`)).body;
   ok('registro no MS e medicamento', fullA.anvisa_registry === '1234567890123' && fullA.is_medicine === true || fullA.is_medicine === 1, [fullA.anvisa_registry, fullA.is_medicine]);
   ok('nome de produto bom não muda', fullA.name === 'Produto A');
-  ok('CEST e origem preenchidos', fullA.cest === '1300100' && fullA.tax_origin === '0', [fullA.cest, fullA.tax_origin]);
+  ok('origem no produto, CEST não', fullA.tax_origin === '0' && !('cest' in fullA), [fullA.cest, fullA.tax_origin]);
   const fullD = (await api('GET', `/api/admin/products/${q.product_id}`)).body;
   ok('nome provisório vira o da nota, com entidade decodificada', fullD.name === 'Dipirona & Cia 500mg', fullD.name);
   const fn = await tax(NEW, 'SP');
@@ -137,7 +138,7 @@ try {
 
   // Nota mais antiga não desfaz a recente; a mais nova atualiza
   const old = await send([['old.xml', note({ dh: '2020-01-01T10:00:00-03:00', items: [{ ean: B, icms: ICMS00('7.0000') }] })]]);
-  ok('nota antiga não muda o cadastro', old.preview.summary.rules === 0 && old.preview.summary.exceptions === 0, old.preview.summary);
+  ok('nota antiga não muda o cadastro', old.preview.summary.rules === 0, old.preview.summary);
   await apply(old);
   ok('nota antiga: valor continua', (await tax(B, 'SP')).values.icms_rate === '18');
   await api('DELETE', '/api/admin/xml-import');
@@ -157,21 +158,13 @@ try {
   ok('sem substituição: regra manual mantida', (await tax(OTHER, 'SP')).values.icms_rate === '25');
   await api('DELETE', '/api/admin/xml-import');
 
-  // Remover a exceção e cadastro da reforma pela API
-  const del = await api('DELETE', `/api/admin/products/${pC.id}/tax-uf/SP`);
-  ok('remover exceção do estado', del.status === 200 && !del.body.state_exceptions.length);
-  ok('sem exceção volta à regra', (await tax(C, 'SP')).values.cst_icms === '00');
-  const ru = await api('PUT', `/api/admin/ncm/${n2.id}`, { ibs_uf_rate: '17,7', cst_is: '000', c_class_trib_is: '000001' });
-  ok('cadastro do NCM aceita reforma', ru.status === 200 && ru.body.ibs_uf_rate === '17.7', ru.body.error ?? '');
-  const cl = await api('POST', '/api/admin/tax-classes', { name: 'Lista positiva', cst_ibs_cbs: '200', c_class_trib: '200032', cbs_reduction: '100', ibs_uf_reduction: '100' });
-  ok('classificação aceita redução', cl.status === 201 && cl.body.cbs_reduction === '100', cl.body);
-  const bad = await api('PUT', `/api/admin/products/${pO.id}`, { name: 'Outro', ibs_uf_rate: '150' });
-  ok('produto recusa alíquota inválida', bad.status === 400, bad.body.error);
-  const good = await api('PUT', `/api/admin/products/${pO.id}`, { name: 'Outro', cbs_rate: '8,8' });
-  ok('produto aceita exceção de reforma', good.status === 200 && good.body.cbs_rate === '8.8', good.body.cbs_rate);
-  ok('API pública mostra a exceção', (await tax(OTHER, 'SP')).values.cbs_rate === '8.8');
+  // Tributação não fica no produto nem no NCM (só nas regras por estado)
+  const ru = await api('PUT', `/api/admin/ncm/${n2.id}`, { ibs_uf_rate: '17,7', cst_is: '000' });
+  ok('NCM ignora tributação própria', ru.status === 200 && !('ibs_uf_rate' in ru.body), ru.body);
+  const good = await api('PUT', `/api/admin/products/${pO.id}`, { name: 'Outro', cbs_rate: '8,8', ibs_uf_rate: '150' });
+  ok('produto ignora campos fiscais', good.status === 200 && !('cbs_rate' in good.body), good.body.error);
+  ok('API pública segue o NCM', !(await tax(OTHER, 'SP')).values.cbs_rate);
 
-  // Mesclagem leva a exceção por estado
   const stored = JSON.stringify([...await st.sql('SELECT * FROM xml_observations'), ...await st.sql('SELECT * FROM xml_imports'), ...await st.sql('SELECT * FROM products')]);
   ok('banco não guarda consumidor', !stored.includes('SECRETO') && !stored.includes('12345678909'));
 
