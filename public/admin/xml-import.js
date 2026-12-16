@@ -54,7 +54,7 @@ function renderXmlPreview(p) {
     <td class="num">${fmtN(u.reform_items)}</td><td class="num">${fmtN(u.emitters)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted small">Nenhuma nota válida.</td></tr>';
   const notes = [
     models.length && `Notas: ${models.join(', ')}.`,
-    p.registry_only && `${fmtN(p.registry_only)} nota(s) só atualizam o cadastro (NF-e entre empresas ou para outro estado, CF-e SAT, devolução ou entrada): a tributação delas não entra nas regras.`,
+    p.registry_only && `${fmtN(p.registry_only)} nota(s) só atualizam o cadastro (NF-e, CF-e SAT, devolução ou entrada): a tributação delas não entra nas regras.`,
     p.reform_items ? '' : 'Nenhum item trouxe IBS, CBS ou IS: os campos da reforma não mudam.',
     p.no_gtin && `${fmtN(p.no_gtin)} item(ns) sem GTIN válido ficaram de fora, porque o catálogo localiza o produto pelo código de barras.`,
     s.simples_ignored && `ICMS, PIS e COFINS de emitente do Simples não foram usados em ${fmtN(s.simples_ignored)} produto(s) por estado.`,

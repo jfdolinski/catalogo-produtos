@@ -161,8 +161,8 @@ try {
   ok('sem substituição: regra manual mantida', (await tax(OTHER, 'SP')).values.icms_rate === '25');
   await api('DELETE', '/api/admin/xml-import');
 
-  // Outros modelos e compactados: NF-e de venda interna a consumidor vota; a mesma empresa vendendo para outro estado
-  // só alimenta o cadastro (e não apaga a anterior); CF-e SAT só cadastro; RAR dentro de ZIP; CT-e é contado à parte
+  // Outros modelos e compactados: NF-e (mesmo marcada como consumidor final) e CF-e SAT só alimentam o cadastro;
+  // RAR dentro de ZIP; CT-e é contado à parte
   const E = gtin('789100000008'); const S = gtin('789100000009'); const R = gtin('789100000007');
   const work = fs.mkdtempSync(path.join(dir, 'arq-'));
   const DEST_IN = '<idDest>1</idDest><indFinal>1</indFinal>';
@@ -199,16 +199,16 @@ try {
     ['pacote.zip', fs.readFileSync(path.join(work, 'pacote.zip'))], ['corrompido.rar', 'isto nao e rar'], ['foto.png', 'x']]);
   const ap = arch.preview;
   ok('compactados: notas de tgz, 7z e rar dentro de zip', arch.status === 'ready' && ap.notes === 4 && ap.models['55'] === 3 && ap.models['59'] === 1, [arch.error, ap?.notes, ap?.models]);
-  ok('compactados: só cadastro = NF-e interestadual e CF-e', ap.registry_only === 2, ap.registry_only);
+  ok('compactados: só cadastro = as três NF-e e o CF-e', ap.registry_only === 4, ap.registry_only);
   ok('compactados: CT-e contado sem produtos; arquivo comum ignorado, também dentro do rar', ap.ignored.no_products === 1 && ap.ignored.not_xml === 2, ap.ignored);
   ok('compactados: erro do arquivo corrompido informado', ap.source_errors.length === 1 && /corrompido\.rar: não é um arquivo compactado válido/.test(ap.source_errors[0]), ap.source_errors);
   await apply(arch);
   const emg = await tax(E, 'MG');
-  ok('NF-e de venda interna a consumidor vai para a regra; a interestadual, mais nova, não apaga nem leva o CEST', emg.values.icms_rate === '18' && emg.values.cest !== '9999999', emg.values);
+  ok('NF-e não vai para a regra, nem o CEST', !emg.values.icms_rate && emg.values.cest !== '9999999' && !!emg.product_id, emg);
   const fs1 = await tax(S, 'SP');
   ok('CF-e SAT cria o produto com a origem, sem mexer na tributação', !!fs1.product_id && fs1.tax_origin === '2' && fs1.values.icms_rate !== '99', [fs1.product_id, fs1.tax_origin, fs1.values.icms_rate]);
   const rrs = await tax(R, 'RS');
-  ok('NF-e de dentro do RAR grava a regra do RS', rrs.values.icms_rate === '17', rrs.values);
+  ok('NF-e de dentro do RAR cria o produto, sem regra no RS', !!rrs.product_id && !rrs.values.icms_rate, rrs);
   ok('pasta temporária limpa', !fs.readdirSync(path.join(os.tmpdir(), 'catalogo-nfce')).some((n) => n.startsWith('x-')), fs.readdirSync(path.join(os.tmpdir(), 'catalogo-nfce')));
   await api('DELETE', '/api/admin/xml-import');
 

@@ -3,7 +3,8 @@
 // Não guarda o XML nem lê os dados do consumidor.
 //
 // Cadastro (código, NCM, origem, registro, unidade, nome provisório): toda nota autorizada de produção.
-// Tributação: só venda a consumidor final dentro do estado (NFC-e; NF-e com idDest 1, indFinal 1 e CFOP 5xxx).
+// Tributação: só NFC-e de venda (o documento do varejo). NF-e fica só no cadastro: em notas reais, distribuidoras marcam
+// "consumidor final" em venda para revenda, com CST de diferimento que não é o do varejo.
 // CF-e SAT entra só no cadastro: o leiaute das alíquotas é outro e ainda não foi conferido com notas reais.
 // De cada produto fica o dado mais recente por estado e emitente (xml_observations). Entre emitentes vale a maioria;
 // em cada NCM e estado, o valor da maioria dos produtos vai para a regra.
@@ -152,8 +153,7 @@ export function parseNote(text) {
   if (!UFS.includes(uf) || key.length !== 44 || Number.isNaN(emittedAt)) return { kind: 'ignored', reason: 'invalid' };
   const items = (inf.det ?? []).map(readItem);
   const sale = String(ide.tpNF ?? '1') === '1' && String(ide.finNFe ?? '1') === '1';
-  // NF-e: só a venda interna a consumidor final tem a tributação da NFC-e; entre empresas ou para outro estado é outra
-  const taxable = sale && (model === '65' || (String(ide.idDest) === '1' && String(ide.indFinal) === '1' && items.every((it) => /^5/.test(it.tax.cfop))));
+  const taxable = sale && model === '65';
   if (!taxable) for (const it of items) { it.tax = {}; it.cest = ''; it.reform = false; } // o CEST também é da regra do NCM no estado
   return {
     kind: 'note', model, key, uf, emittedAt, taxable,

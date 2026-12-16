@@ -326,9 +326,9 @@ Os valores antigos continuam nas colunas de origem (`products.cest`, `ncm.*`, `p
 - **Notas aceitas:** autorizadas (cStat 100 ou 150) e de produção. CT-e, MDF-e, NFS-e, resumos e inutilizações são só contados.
   Cancelamento (evento da NF-e/NFC-e ou CF-e de cancelamento) só exclui a nota que vier no mesmo envio.
 - **Cadastro:** toda nota aceita atualiza o cadastro do produto (código, NCM, origem, registro no MS, unidade e nome provisório).
-- **Tributação:** só venda a consumidor final dentro do estado do emitente: NFC-e e NF-e com `idDest` 1, `indFinal` 1 e CFOP 5xxx.
-  NF-e entre empresas, para outro estado, de devolução ou de entrada, e CF-e SAT (alíquotas em outro leiaute, ainda não conferido com notas
-  reais) ficam só no cadastro e não apagam a tributação de outra nota do mesmo emitente. O CF-e não traz a sigla do estado: vale o `cUF`.
+- **Tributação:** só NFC-e de venda (o documento do varejo). NF-e fica só no cadastro: em notas reais, distribuidoras marcam "consumidor
+  final" em venda para revenda, com CST de diferimento que não é o do varejo. CF-e SAT (alíquotas em outro leiaute, ainda não conferido com
+  notas reais) também fica só no cadastro. Nota só de cadastro não apaga a tributação de outra nota do mesmo emitente. O CF-e não traz a sigla do estado: vale o `cUF`.
 - O estado é o do emitente. O produto é localizado pelo GTIN (`cEAN` ou `cEANTrib`); item sem GTIN válido fica de fora.
 - De cada produto fica o dado da nota mais recente por estado e emitente; nota antiga não desfaz a recente. Entre emitentes vale a maioria.
 - **Tributação:** em cada NCM e estado, o valor da maioria dos produtos (incluindo o CEST) vai para a regra do NCM naquele estado.
