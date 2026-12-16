@@ -2,7 +2,7 @@
 // Arquivo com código de barras, descrição, preço de fábrica, PMC e UF; grava um PMC por produto e estado.
 // Prévia (não grava) e aplicação; produto não encontrado não é criado.
 import { db, mapSeries } from './db.js';
-import { HttpError, tx } from './business.js';
+import { HttpError, tx, iso } from './business.js';
 import { readGrid } from './importer.js';
 import { parseSheet, productFinder, SCI } from './tax-import.js';
 import { UFS } from './tax.js';
@@ -86,10 +86,29 @@ const countPlan = (plan) => {
   return out;
 };
 
-// PMC do produto em cada estado, para a tela do produto
-export async function productPmc(productId) {
-  return (await db.prepare('SELECT uf, pmc, factory_price, updated_at FROM product_pmc WHERE product_id = ? ORDER BY uf').all(Number(productId)))
-    .map((r) => ({ uf: r.uf, pmc: num(r.pmc), factory_price: num(r.factory_price), updated_at: r.updated_at }));
+// Um PMC de produto e estado como sai na API (produto, catálogo e tabela de PMC)
+export const pmcItem = (r) => ({ uf: r.uf, pmc: num(r.pmc), factory_price: num(r.factory_price), updated_at: iso(r.updated_at) });
+
+// Tabela de PMC para o ERP: só produtos ativos, com os códigos de barras para relacionar; ?uf= só um estado
+export async function pmcTable({ uf = '' } = {}) {
+  const rows = await db.prepare(`SELECT m.product_id, p.name, m.uf, m.pmc, m.factory_price, m.updated_at
+    FROM product_pmc m JOIN products p ON p.id = m.product_id
+    WHERE p.active = 1 ${uf ? 'AND m.uf = ?' : ''} ORDER BY m.product_id, m.uf`).all(...(uf ? [uf] : []));
+  const codes = new Map();
+  for (const b of await db.prepare(`SELECT b.product_id, b.code FROM barcodes b
+    WHERE b.product_id IN (SELECT m.product_id FROM product_pmc m ${uf ? 'WHERE m.uf = ?' : ''}) ORDER BY b.id`).all(...(uf ? [uf] : []))) {
+    if (!codes.has(b.product_id)) codes.set(b.product_id, []);
+    codes.get(b.product_id).push(b.code);
+  }
+  return rows.map((r) => ({ product_id: r.product_id, name: r.name, barcodes: codes.get(r.product_id) || [], ...pmcItem(r) }));
+}
+
+const PMC_CSV_HEADER = ['produto_id', 'codigos_barras', 'nome', 'uf', 'preco_fabrica', 'pmc', 'atualizado_em'];
+export function pmcCsv(items) {
+  const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = [PMC_CSV_HEADER.join(';')];
+  for (const r of items) lines.push([r.product_id, r.barcodes.join('|'), r.name, r.uf, r.factory_price?.toFixed(2), r.pmc.toFixed(2), r.updated_at].map(cell).join(';'));
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
 }
 
 export function mountPmcImport(admin, sheetUpload) {

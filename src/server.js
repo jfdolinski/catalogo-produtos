@@ -12,7 +12,7 @@ import { mountDcb, replaceProductDcb, activesOf, searchText, productControl } fr
 import { mountTax, productTax, checkUf, cleanNcmCode, ncmTable, ncmCsv, RULE_FIELDS } from './tax.js';
 import { mountTaxImport } from './tax-import.js';
 import { mountNfceImport } from './nfce-import.js';
-import { mountPmcImport, productPmc } from './pmc-import.js';
+import { mountPmcImport, pmcItem, pmcTable, pmcCsv } from './pmc-import.js';
 import { mountCompetitorPrices, mountPublicCompetitorPrices, productCompetitorPrices } from './competitor-prices.js';
 import { mountNbs, productServiceTax, checkIbge, cleanNbsCode, nbsTable } from './nbs.js';
 import { mountCatalog } from './catalog-cache.js';
@@ -80,6 +80,7 @@ async function hydrate(products, base) {
   const images = [];
   const fieldDates = [];
   const actives = [];
+  const pmcs = [];
   const pending = new Set();
   for (let i = 0; i < products.length; i += 500) {
     const ids = products.slice(i, i + 500).map((p) => p.id);
@@ -88,6 +89,7 @@ async function hydrate(products, base) {
     images.push(...(await db.prepare(`SELECT * FROM images WHERE product_id IN (${ph}) ORDER BY position, id`).all(...ids)));
     fieldDates.push(...(await db.prepare(`SELECT * FROM field_dates WHERE product_id IN (${ph})`).all(...ids)));
     if (ids.length) actives.push(...(await activesOf(ids)));
+    pmcs.push(...(await db.prepare(`SELECT product_id, uf, pmc, factory_price, updated_at FROM product_pmc WHERE product_id IN (${ph}) ORDER BY uf`).all(...ids)));
     (await db.prepare(`SELECT DISTINCT product_id FROM barcode_requests WHERE status = 'pendente' AND product_id IN (${ph})`)
       .all(...ids)).forEach((r) => pending.add(r.product_id));
   }
@@ -95,6 +97,7 @@ async function hydrate(products, base) {
   const imgBy = groupBy(images, 'product_id');
   const fdBy = groupBy(fieldDates, 'product_id');
   const activesBy = groupBy(actives, 'product_id');
+  const pmcBy = groupBy(pmcs, 'product_id');
 
   return products.map((p) => {
     const field_dates = {};
@@ -142,6 +145,8 @@ async function hydrate(products, base) {
       actives: (activesBy.get(p.id) || []).map(({ product_id, ...a }) => a),
       // Mais restritivo dos princípios ativos: com med_controlled preenchido o ERP exige os dados da receita
       ...productControl(p.is_medicine ? activesBy.get(p.id) || [] : []),
+      // PMC e preço de fábrica por estado (importação de PMC); vazio se não houver
+      pmc: (pmcBy.get(p.id) || []).map((r) => pmcItem(r)),
       active: !!p.active,
       pending: pending.has(p.id),
       barcodes: bcs,
@@ -585,6 +590,15 @@ pub.get('/api/v1/nbs', async (_req, res) => {
   res.json({ generated_at: new Date().toISOString(), total: items.length, items });
 });
 
+// Tabela de PMC para o ERP baixar: um item por produto e estado (?uf=PR só um estado); .csv com os códigos de barras
+pub.get(['/api/v1/pmc', '/api/v1/pmc.csv'], async (req, res) => {
+  const uf = checkUf(req.query.uf);
+  const items = await pmcTable({ uf });
+  res.set('Cache-Control', 'no-cache');
+  if (req.path.endsWith('.csv')) return res.type('text/csv; charset=utf-8').send(pmcCsv(items));
+  res.json({ generated_at: new Date().toISOString(), uf: uf || null, total: items.length, items });
+});
+
 pub.get('/api/v1/categories', async (_req, res) => {
   res.json(await db.prepare("SELECT category, COUNT(*) AS products FROM products WHERE active = 1 AND category <> '' GROUP BY category ORDER BY category").all());
 });
@@ -823,7 +837,6 @@ admin.get('/products/:id', async (req, res) => {
   if (!p) throw new HttpError(404, 'Produto não encontrado');
   p.requests = requestsFor(req, await db.prepare('SELECT * FROM barcode_requests WHERE product_id = ? ORDER BY first_requested_at, code').all(p.id));
   p.merges = await mergeHistory(p.id);
-  p.pmc = await productPmc(p.id);
   p.competitor_prices = await productCompetitorPrices(p.id);
   const af = await db.prepare("SELECT source, fields, filled_at FROM autofill_log WHERE product_id = ? AND source <> ''").get(p.id);
   p.autofill = af ? { source: af.source, fields: JSON.parse(af.fields), filled_at: iso(af.filled_at) } : null;

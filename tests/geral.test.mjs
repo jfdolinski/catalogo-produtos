@@ -332,6 +332,14 @@ try {
   await api('POST', '/api/admin/pmc/import/apply', { rows: mpv2.b.rows });
   pmcs = (await api('GET', `/api/admin/products/${pid}`)).b.pmc;
   ok('substitui o PMC do estado e mantém o preço de fábrica', pmcs.length === 2 && pmcs[0].pmc === 16.1 && pmcs[0].factory_price === 10.5, pmcs);
+  // PMC na API do ERP: no produto (por código de barras) e na tabela para baixar
+  const pubP = await (await fetch(`${base}/api/v1/barcodes/${E}`)).json();
+  ok('API do produto traz o PMC por estado', pubP.pmc?.length === 2 && pubP.pmc[0].uf === 'PR' && pubP.pmc[0].pmc === 16.1 && /T.*Z$/.test(pubP.pmc[0].updated_at), pubP.pmc);
+  const tab = await (await fetch(`${base}/api/v1/pmc?uf=sp`)).json();
+  ok('tabela de PMC por estado', tab.uf === 'SP' && tab.total === 1 && tab.items[0].product_id === pid && tab.items[0].barcodes.includes(E) && tab.items[0].pmc === 14.68, tab);
+  const tabCsv = await (await fetch(`${base}/api/v1/pmc.csv`)).text();
+  ok('tabela de PMC em CSV', tabCsv.includes('produto_id;codigos_barras;nome;uf;preco_fabrica;pmc;atualizado_em') && tabCsv.includes(`"${E}"`) && tabCsv.includes('"16.10"'), tabCsv.slice(0, 300));
+  ok('tabela de PMC recusa UF inválida', (await fetch(`${base}/api/v1/pmc?uf=XX`)).status === 400);
 
   // ---- Preços da concorrência (JSON colado)
   const loja = (nome) => ({ codigo: nome, nm_fan: nome, nm_emp: `${nome} LTDA`, tp_logr: 'RUA', nm_logr: 'XV DE NOVEMBRO', nr_logr: '10', complemento: '', bairro: 'CENTRO', mun: 'CURITIBA', uf: 'PR' });

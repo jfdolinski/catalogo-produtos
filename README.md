@@ -103,6 +103,8 @@ Só produtos marcados como **ativos** aparecem.
 | `GET /api/v1/products/{id}`            | Produto por id                                            |
 | `GET /api/v1/products?q=&category=&page=&limit=` | Busca paginada (nome, SKU, marca, descrição, código) |
 | `GET /api/v1/categories`               | Categorias e quantidade de produtos                       |
+| `GET /api/v1/pmc?uf=`                  | Tabela de PMC: um item por produto e estado, com os códigos de barras (`?uf=PR` só um estado) |
+| `GET /api/v1/pmc.csv?uf=`              | A mesma tabela em CSV (`;`, UTF-8, preços com ponto)       |
 | `POST /api/v1/competitor-prices`      | Preços da concorrência de até 200 produtos (`{"items":[{"key","product_id" ou "barcodes"}]}`); sempre exige a chave, não conta na cobrança e não cadastra código desconhecido |
 | `GET /api/v1/catalog.json`             | Catálogo completo em JSON                                 |
 | `GET /api/v1/catalog.csv`              | Catálogo completo em CSV (`;`, UTF-8, abre no Excel)       |
@@ -110,6 +112,11 @@ Só produtos marcados como **ativos** aparecem.
 Os dois catálogos ficam prontos em memória, comprimidos: uma alteração pode levar até 10 minutos para aparecer neles (5 de validade,
 mais 5 em que a cópia ainda é entregue enquanto outra é montada; `CATALOGO_CACHE_SEGUNDOS` ajusta a validade). As demais rotas são sempre atuais.
 Eles respondem com `ETag`: quem envia `If-None-Match` recebe `304` se nada mudou, sem baixar de novo.
+
+**PMC:** todo produto da API (por id, por código de barras, na busca e no `catalog.json`) traz `pmc`, a lista dos estados com PMC importado:
+`[{"uf": "PR", "pmc": 16.1, "factory_price": 10.5, "updated_at": "..."}]` (vazia se não houver; `factory_price` pode ser `null`).
+O PMC entra pela aba "Importar PMC" da Atualização e não muda a data de alteração do produto; para sincronizar, o ERP baixa `/api/v1/pmc`.
+O `catalog.csv` não traz o PMC.
 | `GET /p/{id}`                          | Página HTML do produto                                    |
 | `GET /files/{arquivo}`                 | Arquivo da imagem (cache longo, nome imutável)            |
 
