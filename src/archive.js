@@ -21,6 +21,9 @@ export const isXml = (name) => /\.xml$/i.test(name);
 const WORK_DIR = path.join(os.tmpdir(), 'catalogo-nfce');
 
 const tmpPath = (suffix = '') => path.join(WORK_DIR, `x-${crypto.randomBytes(8).toString('hex')}${suffix}`);
+// Caminho temporário que termina no nome original: .gz, .xz e .bz2 tiram o nome do que está dentro do nome do arquivo
+const namedTmp = (name) => tmpPath(`-${path.basename(name).replace(/[^\w.-]+/g, '_').slice(-120)}`);
+const MAX_NESTED_BYTES = 1024 ** 3;
 
 // Compactado dentro do .zip vai para um arquivo temporário e é aberto depois, fora do fluxo do .zip
 function readZip(file, ctx, nested) {
@@ -37,11 +40,12 @@ function readZip(file, ctx, nested) {
         const xml = isXml(name);
         const archive = !xml && isArchive(name);
         if (!(xml && entry.uncompressedSize <= MAX_XML_BYTES) && !archive) { ctx.onOther(); return zip.readEntry(); }
+        if (archive && entry.uncompressedSize > MAX_NESTED_BYTES) { ctx.onError(`${name}: compactado interno maior que 1 GB`); return zip.readEntry(); }
         zip.openReadStream(entry, async (e, stream) => {
           if (e) { ctx.onOther(); return zip.readEntry(); }
           try {
             if (archive) {
-              const target = tmpPath(path.extname(name));
+              const target = namedTmp(name);
               await pipeline(stream, fs.createWriteStream(target));
               nested.push({ path: target, name, temp: true });
             } else {
@@ -68,7 +72,7 @@ function sevenZip(file, out) {
       workerData: { file: path.resolve(file), out, maxBytes: MAX_EXTRACT_BYTES, maxEntries: MAX_ENTRIES, patterns: ['*.xml', ...SEVEN_ZIP_EXT.map((x) => `*.${x}`), '*.zip'] },
     });
     let answered = false;
-    w.once('message', (m) => { answered = true; m.ok ? resolve() : reject(new Error(m.error)); });
+    w.once('message', (m) => { answered = true; w.terminate(); m.ok ? resolve(m.entries) : reject(new Error(m.error)); });
     w.once('error', (e) => { answered = true; reject(new Error(`não foi possível abrir (${e.message})`)); });
     w.once('exit', () => { if (!answered) reject(new Error('não foi possível abrir')); });
   });
@@ -104,12 +108,21 @@ export async function readUpload(file, name, ctx) {
       } else if (/\.zip$/i.test(item.name)) {
         await readZip(item.path, ctx, nested);
       } else {
+        // O 7-Zip precisa do nome original (o envio fica salvo com nome aleatório)
+        if (!item.temp) {
+          const named = namedTmp(item.name);
+          await fs.promises.copyFile(item.path, named);
+          item.path = named;
+          item.temp = true;
+        }
         outDir = tmpPath();
         fs.mkdirSync(outDir);
-        await sevenZip(item.path, outDir);
+        const entries = await sevenZip(item.path, outDir);
+        let found = 0;
         await walk(outDir, async (p, n) => {
+          found++;
           if (isArchive(n)) {
-            const target = tmpPath(path.extname(n));
+            const target = namedTmp(n);
             await fs.promises.rename(p, target);
             nested.push({ path: target, name: n, temp: true });
           } else if (isXml(n)) {
@@ -118,6 +131,8 @@ export async function readUpload(file, name, ctx) {
             else await ctx.onXml(await fs.promises.readFile(p));
           } else ctx.onOther();
         });
+        // O que não é XML nem compactado não é extraído: conta como os demais arquivos
+        for (let i = found; i < entries; i++) ctx.onOther();
       }
     } catch (e) {
       ctx.onError(`${item.label}: ${e.message}`);

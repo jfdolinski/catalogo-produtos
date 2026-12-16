@@ -154,7 +154,7 @@ export function parseNote(text) {
   const sale = String(ide.tpNF ?? '1') === '1' && String(ide.finNFe ?? '1') === '1';
   // NF-e: só a venda interna a consumidor final tem a tributação da NFC-e; entre empresas ou para outro estado é outra
   const taxable = sale && (model === '65' || (String(ide.idDest) === '1' && String(ide.indFinal) === '1' && items.every((it) => /^5/.test(it.tax.cfop))));
-  if (!taxable) for (const it of items) { it.tax = {}; it.reform = false; }
+  if (!taxable) for (const it of items) { it.tax = {}; it.cest = ''; it.reform = false; } // o CEST também é da regra do NCM no estado
   return {
     kind: 'note', model, key, uf, emittedAt, taxable,
     emitter: digits(emit.CNPJ ?? emit.CPF),
@@ -174,7 +174,7 @@ function parseCfe(inf) {
   const emittedAt = d.length === 8 ? Date.parse(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}T${h.slice(0, 2)}:${h.slice(2, 4)}:${h.slice(4, 6)}-03:00`) : NaN;
   if (!uf || key.length !== 44 || Number.isNaN(emittedAt)) return { kind: 'ignored', reason: 'invalid' };
   const items = (inf.det ?? []).map(readItem);
-  for (const it of items) { it.tax = {}; it.reform = false; }
+  for (const it of items) { it.tax = {}; it.cest = ''; it.reform = false; }
   return { kind: 'note', model: '59', key, uf, emittedAt, taxable: false, emitter: digits(inf.emit?.CNPJ), simples: String(inf.emit?.cRegTrib) === '1', items };
 }
 export const parseNfce = parseNote; // nome antigo, usado nos testes

@@ -1,6 +1,7 @@
 // Importação de XML (NFC-e, NF-e, CF-e SAT, soltos ou compactados) de ponta a ponta, contra o PostgreSQL. Uso: node tests/nfce.test.mjs
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import SevenZip from '7z-wasm';
@@ -166,7 +167,7 @@ try {
   const work = fs.mkdtempSync(path.join(dir, 'arq-'));
   const DEST_IN = '<idDest>1</idDest><indFinal>1</indFinal>';
   fs.writeFileSync(path.join(work, 'nfe-mg.xml'), note({ mod: '55', uf: 'MG', cnpj: '55555555000155', dest: DEST_IN, items: [{ ean: E, icms: ICMS00('18.0000') }] }));
-  fs.writeFileSync(path.join(work, 'nfe-mg-inter.xml'), note({ mod: '55', uf: 'MG', cnpj: '55555555000155', dest: '<idDest>2</idDest><indFinal>0</indFinal>', dh: '2026-10-15T10:00:00-03:00', items: [{ ean: E, cfop: '6102', icms: ICMS00('12.0000') }] }));
+  fs.writeFileSync(path.join(work, 'nfe-mg-inter.xml'), note({ mod: '55', uf: 'MG', cnpj: '55555555000155', dest: '<idDest>2</idDest><indFinal>0</indFinal>', dh: '2026-10-15T10:00:00-03:00', items: [{ ean: E, cfop: '6102', cest: '9999999', icms: ICMS00('12.0000') }] }));
   const sevenZ = async (...args) => { // uma instância por comando
     const z = await SevenZip({ print() {}, printErr() {} });
     z.FS.mkdir('/w'); z.FS.mount(z.NODEFS, { root: work }, '/w'); z.FS.chdir('/w');
@@ -180,16 +181,30 @@ try {
   await sevenZ('a', '-t7z', 'sat.7z', 'sat.xml');
   fs.copyFileSync(new URL('./fixtures/notas.rar', import.meta.url), path.join(work, 'notas.rar'));
   execFileSync('powershell', ['-NoProfile', '-Command', `Compress-Archive -Path '${path.join(work, 'notas.rar')}' -DestinationPath '${path.join(work, 'pacote.zip')}'`]);
+  // gzip sem nome guardado (como o tar do Linux) e xz: o 7-Zip tira o nome de dentro do nome do arquivo enviado
+  const G1 = gtin('789100000010'); const G2 = gtin('789100000011'); const G3 = gtin('789100000012');
+  const tarOf = (name, data) => { const h = Buffer.alloc(512); h.write(name); h.write('0000644\0', 100); h.write('0000000\0', 108); h.write('0000000\0', 116);
+    h.write(data.length.toString(8).padStart(11, '0') + '\0', 124); h.write('00000000000\0', 136); h.write('        ', 148); h.write('0', 156); h.write('ustar\0', 257); h.write('00', 263);
+    let sum = 0; for (const b of h) sum += b; h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+    const body = Buffer.alloc(Math.ceil(data.length / 512) * 512); data.copy(body); return Buffer.concat([h, body, Buffer.alloc(1024)]); };
+  const plain = (ean, cnpj) => Buffer.from(note({ uf: 'GO', cnpj, items: [{ ean, icms: ICMS00('19.0000') }] }));
+  fs.writeFileSync(path.join(work, 'go3.xml'), plain(G3, '88888888000303'));
+  await sevenZ('a', '-txz', 'go3.xml.xz', 'go3.xml');
+  const gz = await send([['go1.tar.gz', zlib.gzipSync(tarOf('go1.xml', plain(G1, '88888888000101')))], ['go2.xml.gz', zlib.gzipSync(plain(G2, '88888888000202'))],
+    ['go3.xml.xz', fs.readFileSync(path.join(work, 'go3.xml.xz'))]]);
+  ok('gz sem nome guardado, xml.gz e xz', gz.status === 'ready' && gz.preview.notes === 3 && !gz.preview.source_errors.length, [gz.error, gz.preview?.notes, gz.preview?.source_errors]);
+  await api('DELETE', '/api/admin/xml-import');
+
   const arch = await send([['mg.tgz', fs.readFileSync(path.join(work, 'mg.tgz'))], ['sat.7z', fs.readFileSync(path.join(work, 'sat.7z'))],
     ['pacote.zip', fs.readFileSync(path.join(work, 'pacote.zip'))], ['corrompido.rar', 'isto nao e rar'], ['foto.png', 'x']]);
   const ap = arch.preview;
   ok('compactados: notas de tgz, 7z e rar dentro de zip', arch.status === 'ready' && ap.notes === 4 && ap.models['55'] === 3 && ap.models['59'] === 1, [arch.error, ap?.notes, ap?.models]);
   ok('compactados: só cadastro = NF-e interestadual e CF-e', ap.registry_only === 2, ap.registry_only);
-  ok('compactados: CT-e contado sem produtos, arquivo comum ignorado', ap.ignored.no_products === 1 && ap.ignored.not_xml >= 1, ap.ignored);
+  ok('compactados: CT-e contado sem produtos; arquivo comum ignorado, também dentro do rar', ap.ignored.no_products === 1 && ap.ignored.not_xml === 2, ap.ignored);
   ok('compactados: erro do arquivo corrompido informado', ap.source_errors.length === 1 && /corrompido\.rar: não é um arquivo compactado válido/.test(ap.source_errors[0]), ap.source_errors);
   await apply(arch);
   const emg = await tax(E, 'MG');
-  ok('NF-e de venda interna a consumidor vai para a regra; a interestadual, mais nova, não apaga', emg.values.icms_rate === '18', emg.values);
+  ok('NF-e de venda interna a consumidor vai para a regra; a interestadual, mais nova, não apaga nem leva o CEST', emg.values.icms_rate === '18' && emg.values.cest !== '9999999', emg.values);
   const fs1 = await tax(S, 'SP');
   ok('CF-e SAT cria o produto com a origem, sem mexer na tributação', !!fs1.product_id && fs1.tax_origin === '2' && fs1.values.icms_rate !== '99', [fs1.product_id, fs1.tax_origin, fs1.values.icms_rate]);
   const rrs = await tax(R, 'RS');

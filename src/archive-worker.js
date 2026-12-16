@@ -37,12 +37,17 @@ try {
   if (list.code || /^ERROR/m.test(list.text)) throw new Error(failure(list.text));
   let bytes = 0;
   let entries = 0;
-  for (const m of list.text.matchAll(/^Size = (\d+)$/gm)) { bytes += Number(m[1]); entries++; }
+  // Um bloco por item; pasta não conta. Em .gz/.xz o tamanho pode faltar
+  for (const block of list.text.split(/\n\s*\n/)) {
+    if (!/^Path = /m.test(block) || /^Folder = \+$/m.test(block) || /^Type = /m.test(block)) continue;
+    entries++;
+    bytes += Number(block.match(/^Size = (\d+)$/m)?.[1] ?? 0);
+  }
   if (entries > maxEntries) throw new Error(`mais de ${maxEntries} arquivos dentro`);
   if (bytes > maxBytes) throw new Error(`mais de ${Math.round(maxBytes / 1024 ** 3)} GB descompactado`);
   const x = await run(['x', '{file}', '-o/out', '-y', '-p', '-bd', '-ssc-', ...patterns.map((p) => `-ir!${p}`)]);
   if (x.code || /^ERROR/m.test(x.text)) throw new Error(failure(x.text));
-  parentPort.postMessage({ ok: true });
+  parentPort.postMessage({ ok: true, entries });
 } catch (e) {
   parentPort.postMessage({ ok: false, error: e.message });
 }
