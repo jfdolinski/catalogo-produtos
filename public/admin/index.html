@@ -841,11 +841,14 @@
         </div>
       </div>
 
-      <!-- Importar XML de NFC-e -->
+      <!-- Importar XML de notas (NFC-e, NF-e, CF-e SAT) -->
       <div class="upd-pane hidden" data-pane="xml">
         <div class="panel">
-          <p>Envie <strong>XMLs de NFC-e</strong> autorizadas, soltos ou em um <strong>.zip</strong>. O estado de cada nota é o do emitente.
-            Os dados do consumidor e o XML não são guardados.</p>
+          <p>Envie <strong>XMLs de notas autorizadas</strong> (NFC-e, NF-e e CF-e SAT), soltos ou compactados em <strong>.zip, .rar, .7z, .tar.gz</strong>
+            e outros, inclusive compactado dentro de compactado. O estado de cada nota é o do emitente. Os dados do consumidor e o XML não são guardados.</p>
+          <p class="muted small">Toda nota atualiza o cadastro dos produtos. A tributação do NCM só vem de venda a consumidor final dentro do estado:
+            NFC-e e NF-e com destino interno e consumidor final. NF-e entre empresas ou para outro estado e CF-e SAT ficam só no cadastro.
+            CT-e, MDF-e, NFS-e e outros documentos sem produtos são apenas contados.</p>
           <div class="imp-options">
             <label class="check"><input type="checkbox" id="xml-create" checked> Criar produtos para códigos que não existem</label>
             <label class="check"><input type="checkbox" id="xml-replace-tax" checked> Atualizar a tributação do NCM no estado quando a maioria das notas diz outra coisa</label>
@@ -854,8 +857,8 @@
           </div>
           <div id="xml-send">
             <div id="xml-drop" class="dropzone">
-              Arraste os arquivos aqui ou <label class="link">escolha os arquivos<input id="xml-file" type="file" accept=".xml,.zip" multiple hidden></label>
-              <div class="muted small">Para mais de 5.000 notas, use um .zip (até 1 GB).</div>
+              Arraste os arquivos aqui ou <label class="link">escolha os arquivos<input id="xml-file" type="file" accept=".xml,.zip,.rar,.7z,.tar,.gz,.tgz,.bz2,.tbz,.tbz2,.xz,.txz,.zst,.lz,.lzma,.cab,.arj,.iso" multiple hidden></label>
+              <div class="muted small">Para mais de 5.000 notas, junte-as num compactado (até 1 GB por arquivo). Compactado com senha não é aberto.</div>
             </div>
           </div>
           <p id="xml-busy" class="muted hidden" role="status"></p>

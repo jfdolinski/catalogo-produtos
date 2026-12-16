@@ -317,16 +317,25 @@ Tela **NCM e NBS** (permissão "NCM e regras tributárias").
 estado (só onde o campo estava vazio; nas exceções, o valor mais comum). O CEST passou a ser o mais comum entre os produtos do NCM.
 Os valores antigos continuam nas colunas de origem (`products.cest`, `ncm.*`, `product_tax_uf`), sem uso.
 
-**Importação de NFC-e** (Atualização > **Importar XML**; permissão "Atualização"): `.xml` soltos ou `.zip`, com prévia antes de gravar.
+**Importação de XML de notas** (Atualização > **Importar XML**; permissão "Atualização"): NFC-e, NF-e e CF-e SAT, com prévia antes de gravar.
 
-- Vale só NFC-e (modelo 65) de venda, autorizada (cStat 100 ou 150) e de produção. Os demais arquivos são contados por motivo. Cancelamento só
-  exclui a nota que vier no mesmo envio.
+- **Arquivos:** `.xml` soltos ou compactados (`.zip`, `.rar`, `.7z`, `.tar`, `.gz`/`.tgz`, `.bz2`, `.xz`, `.cab` e outros que o 7-Zip abre),
+  inclusive compactado dentro de compactado (até 3 níveis). O `.zip` é lido em fluxo; os demais são abertos pelo 7-Zip (pacote `7z-wasm`,
+  sem programa instalado no servidor) numa thread à parte, com limite de 4 GB descompactados por arquivo. Compactado com senha, corrompido
+  ou em partes aparece como erro na prévia; os outros arquivos seguem.
+- **Notas aceitas:** autorizadas (cStat 100 ou 150) e de produção. CT-e, MDF-e, NFS-e, resumos e inutilizações são só contados.
+  Cancelamento (evento da NF-e/NFC-e ou CF-e de cancelamento) só exclui a nota que vier no mesmo envio.
+- **Cadastro:** toda nota aceita atualiza o cadastro do produto (código, NCM, origem, registro no MS, unidade e nome provisório).
+- **Tributação:** só venda a consumidor final dentro do estado do emitente: NFC-e e NF-e com `idDest` 1, `indFinal` 1 e CFOP 5xxx.
+  NF-e entre empresas, para outro estado, de devolução ou de entrada, e CF-e SAT (alíquotas em outro leiaute, ainda não conferido com notas
+  reais) ficam só no cadastro e não apagam a tributação de outra nota do mesmo emitente. O CF-e não traz a sigla do estado: vale o `cUF`.
 - O estado é o do emitente. O produto é localizado pelo GTIN (`cEAN` ou `cEANTrib`); item sem GTIN válido fica de fora.
 - De cada produto fica o dado da nota mais recente por estado e emitente; nota antiga não desfaz a recente. Entre emitentes vale a maioria.
 - **Tributação:** em cada NCM e estado, o valor da maioria dos produtos (incluindo o CEST) vai para a regra do NCM naquele estado.
   Produto com nota diferente segue a regra do NCM e só é contado na prévia. NCM não cadastrado não recebe tributação (a prévia avisa).
   Só o que as notas enviadas alcançam é alterado; outros NCMs e estados continuam como estão.
 - O produto recebe NCM, origem, registro no MS, unidade e a marca de medicamento. O nome só muda se for o provisório.
+  A prévia mostra quantas notas são de cada modelo e quantas ficaram só no cadastro.
 - Tributos de IBS, CBS e IS vêm dos grupos `IBSCBS` e `IS`, quando existem. O XML e os dados do consumidor não são guardados.
 - Opções: criar produtos novos (ligada), atualizar a tributação do NCM no estado (ligada), trocar NCM, origem e registro já preenchidos
   (desligada) e usar ICMS, PIS e COFINS de emitente do Simples (desligada; esses valores não servem de regra para os demais regimes).

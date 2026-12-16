@@ -1,7 +1,9 @@
-// Importação de NFC-e de ponta a ponta, contra o PostgreSQL. Uso: node tests/nfce.test.mjs
+// Importação de XML (NFC-e, NF-e, CF-e SAT, soltos ou compactados) de ponta a ponta, contra o PostgreSQL. Uso: node tests/nfce.test.mjs
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import SevenZip from '7z-wasm';
 import { startStack, checker, gtin, wait } from './helper.mjs';
 
 const { ok, failures } = checker();
@@ -22,9 +24,9 @@ const SN = '<ICMS><ICMSSN102><orig>0</orig><CSOSN>102</CSOSN></ICMSSN102></ICMS>
 const PC = (cst = '01', p = '1.6500', c = '7.6000') => `<PIS><PISAliq><CST>${cst}</CST><vBC>10</vBC><pPIS>${p}</pPIS><vPIS>0.16</vPIS></PISAliq></PIS><COFINS><COFINSAliq><CST>${cst}</CST><vBC>10</vBC><pCOFINS>${c}</pCOFINS><vCOFINS>0.76</vCOFINS></COFINSAliq></COFINS>`;
 const item = (i, { ean, trib, name = 'PROD &amp; CIA', ncm = '30049069', cest = '', cfop = '5102', icms = ICMS00(), pc = PC(), extra = '', med = '' }) => `<det nItem="${i}"><prod><cProd>${i}</cProd><cEAN>${ean}</cEAN><xProd>${name}</xProd><NCM>${ncm}</NCM>${cest ? `<CEST>${cest}</CEST>` : ''}<CFOP>${cfop}</CFOP><uCom>CX</uCom><qCom>1</qCom><vUnCom>10</vUnCom><vProd>10</vProd><cEANTrib>${trib ?? ean}</cEANTrib><uTrib>CX</uTrib>${med}</prod><imposto>${icms}${pc}${extra}</imposto></det>`;
 let seq = 1000;
-const note = ({ uf = 'SP', cnpj = '11111111000111', crt = '3', mod = '65', tpAmb = '1', dh = '2026-10-10T10:00:00-03:00', cStat = '100', items, prot = true, key }) => {
+const note = ({ uf = 'SP', cnpj = '11111111000111', crt = '3', mod = '65', tpAmb = '1', dh = '2026-10-10T10:00:00-03:00', cStat = '100', items, prot = true, key, dest = '' }) => {
   const k = key ?? `${String(35).padEnd(2, '0')}${String(++seq).padStart(42, '0')}`;
-  return `<?xml version="1.0" encoding="UTF-8"?><nfeProc versao="4.00" xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe${k}" versao="4.00"><ide><cUF>35</cUF><mod>${mod}</mod><tpNF>1</tpNF><finNFe>1</finNFe><tpAmb>${tpAmb}</tpAmb><dhEmi>${dh}</dhEmi></ide>
+  return `<?xml version="1.0" encoding="UTF-8"?><nfeProc versao="4.00" xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe${k}" versao="4.00"><ide><cUF>35</cUF><mod>${mod}</mod><tpNF>1</tpNF>${dest}<finNFe>1</finNFe><tpAmb>${tpAmb}</tpAmb><dhEmi>${dh}</dhEmi></ide>
   <emit><CNPJ>${cnpj}</CNPJ><xNome>Farmacia</xNome><enderEmit><UF>${uf}</UF></enderEmit><CRT>${crt}</CRT></emit><dest><CPF>12345678909</CPF><xNome>CONSUMIDOR SECRETO</xNome></dest>${items.map((x, i) => item(i + 1, x)).join('')}</infNFe></NFe>${prot ? `<protNFe><infProt><chNFe>${k}</chNFe><cStat>${cStat}</cStat></infProt></protNFe>` : ''}</nfeProc>`;
 };
 
@@ -94,8 +96,8 @@ try {
   const j = await send(files);
   ok('prévia pronta', j.status === 'ready', j.error ?? '');
   const p = j.preview;
-  ok('notas válidas: 4', p.notes === 4, p.notes);
-  ok('ignorados por motivo', p.ignored.homologation === 1 && p.ignored.not_nfce === 1 && p.ignored.not_authorized === 2 && p.ignored.canceled === 1 && p.ignored.invalid === 2 && p.ignored.repeated === 1 && p.ignored.not_xml === 1, p.ignored);
+  ok('notas válidas: 5 (a NF-e entre empresas só serve ao cadastro)', p.notes === 5 && p.models['55'] === 1 && p.registry_only === 1, [p.notes, p.models, p.registry_only]);
+  ok('ignorados por motivo', p.ignored.homologation === 1 && p.ignored.not_authorized === 2 && p.ignored.canceled === 1 && p.ignored.invalid === 2 && p.ignored.repeated === 1 && p.ignored.not_xml === 1, p.ignored);
   ok('item sem GTIN contado', p.no_gtin === 1);
   ok('itens com reforma', p.reform_items === 6, p.reform_items);
   ok('estados', p.ufs.map((u) => u.uf).sort().join() === 'PR,SC,SP', p.ufs.map((u) => u.uf));
@@ -156,6 +158,43 @@ try {
   ok('sem substituição: mantém e informa', !off.preview.rules.some((r) => r.changes.some((c) => c.field === 'icms_rate')) && off.preview.summary.kept_different > 0, off.preview.summary);
   await apply(off);
   ok('sem substituição: regra manual mantida', (await tax(OTHER, 'SP')).values.icms_rate === '25');
+  await api('DELETE', '/api/admin/xml-import');
+
+  // Outros modelos e compactados: NF-e de venda interna a consumidor vota; a mesma empresa vendendo para outro estado
+  // só alimenta o cadastro (e não apaga a anterior); CF-e SAT só cadastro; RAR dentro de ZIP; CT-e é contado à parte
+  const E = gtin('789100000008'); const S = gtin('789100000009'); const R = gtin('789100000007');
+  const work = fs.mkdtempSync(path.join(dir, 'arq-'));
+  const DEST_IN = '<idDest>1</idDest><indFinal>1</indFinal>';
+  fs.writeFileSync(path.join(work, 'nfe-mg.xml'), note({ mod: '55', uf: 'MG', cnpj: '55555555000155', dest: DEST_IN, items: [{ ean: E, icms: ICMS00('18.0000') }] }));
+  fs.writeFileSync(path.join(work, 'nfe-mg-inter.xml'), note({ mod: '55', uf: 'MG', cnpj: '55555555000155', dest: '<idDest>2</idDest><indFinal>0</indFinal>', dh: '2026-10-15T10:00:00-03:00', items: [{ ean: E, cfop: '6102', icms: ICMS00('12.0000') }] }));
+  const sevenZ = async (...args) => { // uma instância por comando
+    const z = await SevenZip({ print() {}, printErr() {} });
+    z.FS.mkdir('/w'); z.FS.mount(z.NODEFS, { root: work }, '/w'); z.FS.chdir('/w');
+    z.callMain([...args, '-bd']);
+  };
+  await sevenZ('a', '-ttar', 'mg.tar', 'nfe-mg.xml', 'nfe-mg-inter.xml');
+  await sevenZ('a', '-tgzip', 'mg.tgz', 'mg.tar');
+  fs.writeFileSync(path.join(work, 'sat.xml'), `<?xml version="1.0"?><CFe><infCFe Id="CFe35${'1'.repeat(42)}" versao="0.08"><ide><cUF>35</cUF><mod>59</mod><tpAmb>1</tpAmb><dEmi>20261015</dEmi><hEmi>101500</hEmi></ide>
+    <emit><CNPJ>77777777000177</CNPJ><cRegTrib>3</cRegTrib></emit><det nItem="1"><prod><cProd>1</cProd><cEAN>${S}</cEAN><xProd>PRODUTO SAT</xProd><NCM>30049069</NCM><CFOP>5102</CFOP><uCom>UN</uCom></prod>
+    <imposto><ICMS><ICMS00><Orig>2</Orig><CST>00</CST><pICMS>99.00</pICMS></ICMS00></ICMS></imposto></det></infCFe></CFe>`);
+  await sevenZ('a', '-t7z', 'sat.7z', 'sat.xml');
+  fs.copyFileSync(new URL('./fixtures/notas.rar', import.meta.url), path.join(work, 'notas.rar'));
+  execFileSync('powershell', ['-NoProfile', '-Command', `Compress-Archive -Path '${path.join(work, 'notas.rar')}' -DestinationPath '${path.join(work, 'pacote.zip')}'`]);
+  const arch = await send([['mg.tgz', fs.readFileSync(path.join(work, 'mg.tgz'))], ['sat.7z', fs.readFileSync(path.join(work, 'sat.7z'))],
+    ['pacote.zip', fs.readFileSync(path.join(work, 'pacote.zip'))], ['corrompido.rar', 'isto nao e rar'], ['foto.png', 'x']]);
+  const ap = arch.preview;
+  ok('compactados: notas de tgz, 7z e rar dentro de zip', arch.status === 'ready' && ap.notes === 4 && ap.models['55'] === 3 && ap.models['59'] === 1, [arch.error, ap?.notes, ap?.models]);
+  ok('compactados: só cadastro = NF-e interestadual e CF-e', ap.registry_only === 2, ap.registry_only);
+  ok('compactados: CT-e contado sem produtos, arquivo comum ignorado', ap.ignored.no_products === 1 && ap.ignored.not_xml >= 1, ap.ignored);
+  ok('compactados: erro do arquivo corrompido informado', ap.source_errors.length === 1 && /corrompido\.rar: não é um arquivo compactado válido/.test(ap.source_errors[0]), ap.source_errors);
+  await apply(arch);
+  const emg = await tax(E, 'MG');
+  ok('NF-e de venda interna a consumidor vai para a regra; a interestadual, mais nova, não apaga', emg.values.icms_rate === '18', emg.values);
+  const fs1 = await tax(S, 'SP');
+  ok('CF-e SAT cria o produto com a origem, sem mexer na tributação', !!fs1.product_id && fs1.tax_origin === '2' && fs1.values.icms_rate !== '99', [fs1.product_id, fs1.tax_origin, fs1.values.icms_rate]);
+  const rrs = await tax(R, 'RS');
+  ok('NF-e de dentro do RAR grava a regra do RS', rrs.values.icms_rate === '17', rrs.values);
+  ok('pasta temporária limpa', !fs.readdirSync(path.join(os.tmpdir(), 'catalogo-nfce')).some((n) => n.startsWith('x-')), fs.readdirSync(path.join(os.tmpdir(), 'catalogo-nfce')));
   await api('DELETE', '/api/admin/xml-import');
 
   // Tributação não fica no produto nem no NCM (só nas regras por estado)

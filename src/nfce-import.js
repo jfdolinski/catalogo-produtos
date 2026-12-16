@@ -1,31 +1,32 @@
-// Importação de XML de NFC-e (modelo 65): atualiza produtos, regras do NCM no estado do emitente e exceções por estado.
-// Lê em segundo plano, mostra a prévia e só grava na confirmação. Não guarda o XML nem lê os dados do consumidor.
+// Importação de XML de notas (NFC-e, NF-e e CF-e SAT), soltos ou em compactados: atualiza o cadastro dos produtos e a
+// regra do NCM no estado do emitente. Lê em segundo plano, mostra a prévia e só grava na confirmação.
+// Não guarda o XML nem lê os dados do consumidor.
 //
-// De cada produto fica o dado mais recente por estado e emitente (xml_observations). Entre emitentes vale a maioria.
-// Em cada NCM + classificação + estado, o valor da maioria dos produtos vai para a regra e quem difere recebe exceção:
-// assim a tributação resolvida de cada produto com nota é a que a nota informa.
+// Cadastro (código, NCM, origem, registro, unidade, nome provisório): toda nota autorizada de produção.
+// Tributação: só venda a consumidor final dentro do estado (NFC-e; NF-e com idDest 1, indFinal 1 e CFOP 5xxx).
+// CF-e SAT entra só no cadastro: o leiaute das alíquotas é outro e ainda não foi conferido com notas reais.
+// De cada produto fica o dado mais recente por estado e emitente (xml_observations). Entre emitentes vale a maioria;
+// em cada NCM e estado, o valor da maioria dos produtos vai para a regra.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import multer from 'multer';
-import yauzl from 'yauzl';
 import { XMLParser } from 'fast-xml-parser';
 import { cleanProductField } from './text.js';
 import { db, STATE_TAX_FIELDS, mapSeries } from './db.js';
 import { HttpError, tx } from './business.js';
 import { analyzeBarcode } from './barcode.js';
 import { RATES, LABELS, UFS, fiscalValue } from './tax.js';
+import { readUpload, isArchive, isXml, ARCHIVE_EXT } from './archive.js';
 
-const MAX_XML_BYTES = 5 * 1024 * 1024;
 const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 const MAX_UPLOAD_FILES = 5000;
-const MAX_ZIP_ENTRIES = 500000;
 const SHOWN_ROWS = 500;
 const JOB_TTL_MS = 2 * 60 * 60 * 1000;
 
 const parser = new XMLParser({
   ignoreAttributes: false, attributeNamePrefix: '@_', removeNSPrefix: true, parseTagValue: false, parseAttributeValue: false,
-  trimValues: true, processEntities: false, isArray: (name) => name === 'det' || name === 'NFe',
+  trimValues: true, processEntities: false, isArray: (name) => name === 'det' || name === 'NFe' || name === 'CFe',
 });
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -101,7 +102,7 @@ function readItem(det) {
     unit: clean(prod.uCom, 20),
     ncm: ncm.length === 8 && ncm !== '00000000' ? ncm : '',
     cest: digits(prod.CEST).length === 7 ? digits(prod.CEST) : '',
-    origin: /^[0-8]$/.test(String(icms?.orig ?? '')) ? String(icms.orig) : '',
+    origin: /^[0-8]$/.test(String(icms?.orig ?? icms?.Orig ?? '')) ? String(icms.orig ?? icms.Orig) : '',
     anvisa: anvisa.length >= 9 && anvisa.length <= 13 ? anvisa : '',
     medicine: !!med,
     reform,
@@ -109,36 +110,74 @@ function readItem(det) {
   };
 }
 
-// Devolve { kind: 'note' | 'cancel' | 'ignored' }. Só é nota válida: NFC-e de venda autorizada em produção.
-export function parseNfce(text) {
-  const raw = text.replace(/^﻿/, '');
+// Código IBGE da UF (cUF), usado no CF-e, que não traz a sigla do emitente
+const UF_BY_CODE = { 11: 'RO', 12: 'AC', 13: 'AM', 14: 'RR', 15: 'PA', 16: 'AP', 17: 'TO', 21: 'MA', 22: 'PI', 23: 'CE', 24: 'RN', 25: 'PB', 26: 'PE',
+  27: 'AL', 28: 'SE', 29: 'BA', 31: 'MG', 32: 'ES', 33: 'RJ', 35: 'SP', 41: 'PR', 42: 'SC', 43: 'RS', 50: 'MS', 51: 'MT', 52: 'GO', 53: 'DF' };
+
+// Documentos fiscais sem itens de produto: só contados
+const NO_PRODUCTS = ['cteProc', 'CTe', 'cteOSProc', 'CTeOS', 'mdfeProc', 'MDFe', 'procEventoCTe', 'procEventoMDFe', 'eventoCTe', 'eventoMDFe',
+  'resNFe', 'resEvento', 'procInutNFe', 'inutNFe', 'retInutNFe', 'retConsSitNFe', 'retDistDFeInt', 'CompNfse', 'Nfse', 'NFSe',
+  'ConsultarNfseResposta', 'ConsultarNfseFaixaResposta', 'GerarNfseResposta', 'EnviarLoteRpsSincronoResposta', 'nfseProc', 'bpeProc', 'BPe', 'nf3eProc', 'NF3e', 'nfcomProc', 'NFCom'];
+
+// Devolve { kind: 'note' | 'cancel' | 'ignored' }. Nota: NFC-e, NF-e ou CF-e SAT autorizada, de produção.
+// note.taxable diz se a nota serve para a tributação (venda a consumidor final no estado do emitente).
+export function parseNote(text) {
+  const raw = text.replace(/^\uFEFF/, '');
   if (/<!DOCTYPE/i.test(raw.slice(0, 2000))) return { kind: 'ignored', reason: 'invalid' };
   let doc;
   try { doc = parser.parse(raw); } catch { return { kind: 'ignored', reason: 'invalid' }; }
   const event = doc.procEventoNFe?.evento?.infEvento ?? doc.evento?.infEvento;
   if (event) return String(event.tpEvento) === '110111' ? { kind: 'cancel', key: digits(event.chNFe) } : { kind: 'ignored', reason: 'other_document' };
+  const cfeCancel = doc.CFeCanc?.[0]?.infCFe ?? doc.CFeCanc?.infCFe;
+  if (cfeCancel) return { kind: 'cancel', key: digits(cfeCancel['@_chCanc']) };
+  if (doc.CFe) return parseCfe(doc.CFe[0]?.infCFe);
   const proc = doc.nfeProc;
   const nfe = (proc?.NFe ?? doc.NFe)?.[0];
   const inf = nfe?.infNFe;
-  if (!inf?.ide) return { kind: 'ignored', reason: Object.keys(doc).some((k) => k !== '?xml') ? 'other_document' : 'invalid' };
+  if (!inf?.ide) {
+    const roots = Object.keys(doc).filter((k) => k !== '?xml');
+    if (roots.some((k) => NO_PRODUCTS.includes(k))) return { kind: 'ignored', reason: 'no_products' };
+    return { kind: 'ignored', reason: roots.length ? 'other_document' : 'invalid' };
+  }
   const { ide, emit = {} } = inf;
-  if (String(ide.mod) !== '65') return { kind: 'ignored', reason: 'not_nfce' };
+  const model = String(ide.mod);
+  if (!['55', '65'].includes(model)) return { kind: 'ignored', reason: 'other_document' };
   if (String(ide.tpAmb) !== '1') return { kind: 'ignored', reason: 'homologation' };
-  if (String(ide.tpNF ?? '1') !== '1' || String(ide.finNFe ?? '1') !== '1') return { kind: 'ignored', reason: 'not_sale' };
   const prot = proc?.protNFe?.infProt;
   if (!prot) return { kind: 'ignored', reason: 'not_authorized' };
   if (!['100', '150'].includes(String(prot.cStat))) return { kind: 'ignored', reason: 'not_authorized' };
   const uf = String(emit.enderEmit?.UF ?? '').toUpperCase();
   const key = digits(prot.chNFe || inf['@_Id']);
-  const emittedAt = Date.parse(ide.dhEmi);
+  const emittedAt = Date.parse(ide.dhEmi ?? ide.dEmi);
   if (!UFS.includes(uf) || key.length !== 44 || Number.isNaN(emittedAt)) return { kind: 'ignored', reason: 'invalid' };
+  const items = (inf.det ?? []).map(readItem);
+  const sale = String(ide.tpNF ?? '1') === '1' && String(ide.finNFe ?? '1') === '1';
+  // NF-e: só a venda interna a consumidor final tem a tributação da NFC-e; entre empresas ou para outro estado é outra
+  const taxable = sale && (model === '65' || (String(ide.idDest) === '1' && String(ide.indFinal) === '1' && items.every((it) => /^5/.test(it.tax.cfop))));
+  if (!taxable) for (const it of items) { it.tax = {}; it.reform = false; }
   return {
-    kind: 'note', key, uf, emittedAt,
-    emitter: digits(emit.CNPJ),
+    kind: 'note', model, key, uf, emittedAt, taxable,
+    emitter: digits(emit.CNPJ ?? emit.CPF),
     simples: ['1', '4'].includes(String(emit.CRT)), // regimes que informam CSOSN e, em geral, PIS/COFINS sem alíquota
-    items: (inf.det ?? []).map(readItem),
+    items,
   };
 }
+
+function parseCfe(inf) {
+  const ide = inf?.ide;
+  if (!ide) return { kind: 'ignored', reason: 'invalid' };
+  if (String(ide.tpAmb ?? '1') !== '1') return { kind: 'ignored', reason: 'homologation' };
+  const uf = UF_BY_CODE[Number(ide.cUF)];
+  const key = digits(inf['@_Id']);
+  const d = digits(ide.dEmi);
+  const h = digits(ide.hEmi).padEnd(6, '0');
+  const emittedAt = d.length === 8 ? Date.parse(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}T${h.slice(0, 2)}:${h.slice(2, 4)}:${h.slice(4, 6)}-03:00`) : NaN;
+  if (!uf || key.length !== 44 || Number.isNaN(emittedAt)) return { kind: 'ignored', reason: 'invalid' };
+  const items = (inf.det ?? []).map(readItem);
+  for (const it of items) { it.tax = {}; it.reform = false; }
+  return { kind: 'note', model: '59', key, uf, emittedAt, taxable: false, emitter: digits(inf.emit?.CNPJ), simples: String(inf.emit?.cRegTrib) === '1', items };
+}
+export const parseNfce = parseNote; // nome antigo, usado nos testes
 
 // ---- Leitura dos arquivos -------------------------------------------------------
 
@@ -149,37 +188,11 @@ function decodeXml(buffer) {
   return buffer.toString(/encoding=["']ISO-8859-1["']/i.test(head) ? 'latin1' : 'utf8');
 }
 
-function readZip(file, onXml, onOther) {
-  return new Promise((resolve, reject) => {
-    yauzl.open(file, { lazyEntries: true, validateEntrySizes: true }, (err, zip) => {
-      if (err) return reject(new Error('arquivo .zip inválido'));
-      let count = 0;
-      zip.on('error', reject);
-      zip.on('end', resolve);
-      zip.on('entry', (entry) => {
-        if (++count > MAX_ZIP_ENTRIES) { zip.close(); return reject(new Error(`.zip com mais de ${MAX_ZIP_ENTRIES} arquivos`)); }
-        if (entry.fileName.endsWith('/')) return zip.readEntry();
-        if (!/\.xml$/i.test(entry.fileName)) { onOther(); return zip.readEntry(); }
-        if (entry.uncompressedSize > MAX_XML_BYTES) { onOther(); return zip.readEntry(); }
-        zip.openReadStream(entry, (e, stream) => {
-          if (e) { onOther(); return zip.readEntry(); }
-          const parts = [];
-          stream.on('data', (d) => parts.push(d));
-          stream.on('error', () => { onOther(); zip.readEntry(); });
-          stream.on('end', async () => {
-            try { await onXml(Buffer.concat(parts)); zip.readEntry(); } catch (x) { zip.close(); reject(x); }
-          });
-        });
-      });
-      zip.readEntry();
-    });
-  });
-}
-
 function newBatch() {
   return {
     files: 0, notes: 0, items: 0, reform_items: 0, no_gtin: 0, invalid_values: 0,
-    ignored: { invalid: 0, not_nfce: 0, homologation: 0, not_sale: 0, not_authorized: 0, other_document: 0, already_imported: 0, repeated: 0, canceled: 0, not_xml: 0 },
+    models: { 65: 0, 55: 0, 59: 0 }, registry_only: 0, // notas por modelo; notas que só servem ao cadastro
+    ignored: { invalid: 0, homologation: 0, not_authorized: 0, no_products: 0, other_document: 0, already_imported: 0, repeated: 0, canceled: 0, not_xml: 0 },
     documents: new Map(), // chave -> { uf, emitter, emitted_at, lines: [...] }
     cancels: new Set(),
     ufs: {},
@@ -188,7 +201,7 @@ function newBatch() {
 
 async function addFile(batch, buffer, seenInDb) {
   batch.files++;
-  const r = parseNfce(decodeXml(buffer));
+  const r = parseNote(decodeXml(buffer));
   if (r.kind === 'ignored') { batch.ignored[r.reason]++; return; }
   if (r.kind === 'cancel') { batch.cancels.add(r.key); return; }
   if (batch.documents.has(r.key)) { batch.ignored.repeated++; return; }
@@ -212,6 +225,8 @@ function collect(batch) {
   for (const key of batch.cancels) if (batch.documents.delete(key)) batch.ignored.canceled++;
   for (const n of batch.documents.values()) {
     batch.notes++;
+    batch.models[n.model]++;
+    if (!n.taxable) batch.registry_only++;
     const u = (batch.ufs[n.uf] ??= { uf: n.uf, notes: 0, items: 0, reform_items: 0, emitters: new Set() });
     u.notes++;
     u.emitters.add(n.emitter);
@@ -221,11 +236,13 @@ function collect(batch) {
       if (it.reform) { batch.reform_items++; u.reform_items++; }
       const codes = it.barcodes.filter((c) => { const a = analyzeBarcode(c); return !a.error && a.type !== 'OUTRO'; });
       if (!codes.length) { batch.no_gtin++; continue; }
-      const k = `${codes[0]}|${n.uf}|${n.emitter}`;
+      // Nota que só serve ao cadastro fica à parte: não pode apagar a tributação da venda do mesmo emitente
+      const emitter = n.taxable ? n.emitter : `${n.emitter}:cadastro`;
+      const k = `${codes[0]}|${n.uf}|${emitter}`;
       const old = lines.get(k);
       if (old && old.emitted_at >= n.emittedAt) continue;
       lines.set(k, {
-        codes, uf: n.uf, emitter: n.emitter, emitted_at: n.emittedAt, simples: n.simples ? 1 : 0,
+        codes, uf: n.uf, emitter, emitted_at: n.emittedAt, simples: n.simples ? 1 : 0,
         data: { name: it.name, unit: it.unit, ncm: it.ncm, cest: it.cest, origin: it.origin, anvisa: it.anvisa, medicine: it.medicine, tax: validTax(batch, it.tax) },
       });
     }
@@ -453,6 +470,7 @@ async function previewOf(job, plan) {
   const created = plan.products.filter((p) => p.create).length;
   return {
     files: b.files, notes: b.notes, items: b.items, reform_items: b.reform_items, no_gtin: b.no_gtin, invalid_values: b.invalid_values,
+    models: b.models, registry_only: b.registry_only,
     ignored: b.ignored, source_errors: job.source_errors,
     ufs: Object.values(b.ufs).map((u) => ({ ...u, emitters: u.emitters.size })).sort((x, y) => y.notes - x.notes),
     options: job.options,
@@ -491,7 +509,7 @@ async function applyPlan(job, plan, deps, userName, companyId = null) {
   let created = 0;
   for (const p of plan.products) {
     if (!p.create) continue;
-    const id = await autoRegister(p.codes[0], 'Importação de NFC-e', p.changes.name?.to || '');
+    const id = await autoRegister(p.codes[0], 'Importação de XML', p.changes.name?.to || '');
     if (!id) continue;
     ids.set(p.key, id);
     done.products_created++;
@@ -505,7 +523,7 @@ async function applyPlan(job, plan, deps, userName, companyId = null) {
     for (const code of p.codes) {
       if (await findBarcode(code)) continue;
       const a = analyzeBarcode(code);
-      await insertBarcode(id, { code: a.code, type: a.type, note: 'NFC-e' });
+      await insertBarcode(id, { code: a.code, type: a.type, note: 'XML de nota' });
       done.barcodes++;
     }
     const data = Object.fromEntries(Object.entries(p.changes).filter(([f]) => !p.create || f !== 'name').map(([f, c]) => [f, c.to]));
@@ -569,13 +587,12 @@ async function readUploads(j, files) {
     if (Date.now() - sinceYield > 15) { await yieldLoop(); sinceYield = Date.now(); }
   };
   for (const f of files) {
-    if (/\.zip$/i.test(f.originalname)) {
-      try { await readZip(f.path, onXml, () => { j.batch.ignored.not_xml++; }); } catch (e) { j.source_errors.push(`${f.originalname}: ${e.message}`); }
-    } else if (/\.xml$/i.test(f.originalname) && f.size <= MAX_XML_BYTES) {
-      await onXml(await fs.promises.readFile(f.path));
-    } else {
-      j.batch.ignored.not_xml++;
-    }
+    if (!isXml(f.originalname) && !isArchive(f.originalname)) { j.batch.ignored.not_xml++; continue; }
+    await readUpload(f.path, f.originalname, {
+      onXml,
+      onOther: () => { j.batch.ignored.not_xml++; },
+      onError: (m) => { j.source_errors.push(m); },
+    });
   }
 }
 
@@ -599,10 +616,10 @@ export function mountNfceImport(admin, deps) {
       if (err) {
         removeAll();
         const message = err.code === 'LIMIT_FILE_SIZE' ? 'Arquivo maior que 1 GB: divida em partes'
-          : err.code === 'LIMIT_FILE_COUNT' ? `Envie até ${MAX_UPLOAD_FILES} arquivos de cada vez; para mais, use um .zip` : err.message;
+          : err.code === 'LIMIT_FILE_COUNT' ? `Envie até ${MAX_UPLOAD_FILES} arquivos de cada vez; para mais, junte-os num compactado (.zip, .rar, .7z)` : err.message;
         return next(new HttpError(400, message));
       }
-      if (!files.length) return next(new HttpError(400, 'Envie arquivos .xml ou .zip'));
+      if (!files.length) return next(new HttpError(400, `Envie arquivos .xml ou compactados (${ARCHIVE_EXT.map((x) => '.' + x).join(', ')})`));
       if (job && ['reading', 'planning', 'applying'].includes(job.status)) { removeAll(); return next(new HttpError(409, 'Já existe uma importação em andamento')); }
       clearJob();
       const j = { id: Date.now(), status: 'reading', batch: newBatch(), options: readOptions(), progress: { done: 0, total: null }, source_errors: [] };
@@ -618,7 +635,7 @@ export function mountNfceImport(admin, deps) {
         } catch (e) {
           j.status = 'error';
           j.error = e.message;
-          console.error('importação de NFC-e:', e);
+          console.error('importação de XML:', e);
         } finally {
           removeAll();
           if (job === j) jobTimer = setTimeout(clearJob, JOB_TTL_MS);
@@ -653,7 +670,7 @@ export function mountNfceImport(admin, deps) {
       } catch (e) {
         j.status = 'error';
         j.error = e.message;
-        console.error('gravação da NFC-e:', e);
+        console.error('gravação da importação de XML:', e);
       }
     } catch (e) { next(e); }
   });

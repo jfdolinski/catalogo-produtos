@@ -1,18 +1,18 @@
-// Atualização > Importar XML: envia NFC-e (.xml ou .zip), mostra a prévia e grava na confirmação.
+// Atualização > Importar XML: envia notas (.xml soltos ou compactados), mostra a prévia e grava na confirmação.
 // Usa $, api, esc e fmtN de app.js, e setMsg de update.js.
 const xmlImp = { job: null, view: 'products', timer: null };
 const XML_BUSY = ['reading', 'planning', 'applying'];
+const XML_FILE = /\.(xml|zip|rar|7z|tar|gz|tgz|bz2|tbz|tbz2|xz|txz|zst|lz|lzma|cab|arj|iso)$/i;
 const XML_IGNORED = {
-  not_nfce: 'não são NFC-e (modelo 65)',
   homologation: 'de homologação (teste)',
-  not_sale: 'não são venda normal',
   not_authorized: 'sem autorização da Sefaz',
   canceled: 'canceladas por evento no mesmo envio',
   already_imported: 'já importadas antes',
   repeated: 'repetidas neste envio',
-  other_document: 'outros documentos fiscais',
+  no_products: 'documentos sem produtos (CT-e, MDF-e, NFS-e, resumos, inutilizações)',
+  other_document: 'outros documentos ou modelos de nota não reconhecidos',
   invalid: 'XML inválido ou incompleto',
-  not_xml: 'não são XML, ou maiores que 5 MB',
+  not_xml: 'não são XML nem compactados, ou XML maiores que 5 MB',
 };
 const xmlOptions = () => ({
   create_products: $('#xml-create').checked,
@@ -43,6 +43,7 @@ function renderXmlRows(p) {
 function renderXmlPreview(p) {
   const s = p.summary;
   $('#xml-title').textContent = `${fmtN(p.notes)} nota(s) válidas em ${fmtN(p.files)} arquivo(s), com ${fmtN(p.items)} item(ns)`;
+  const models = [['65', 'NFC-e'], ['55', 'NF-e'], ['59', 'CF-e SAT']].filter(([m]) => p.models?.[m]).map(([m, n]) => `${fmtN(p.models[m])} ${n}`);
   const chip = (cls, text) => `<span class="imp-chip ${cls}">${text}</span>`;
   $('#xml-summary').innerHTML = [
     chip('create', `${fmtN(s.products_created)} produto(s) novo(s)`),
@@ -52,6 +53,8 @@ function renderXmlPreview(p) {
   $('#xml-ufs').innerHTML = p.ufs.map((u) => `<tr><td><strong>${esc(u.uf)}</strong></td><td class="num">${fmtN(u.notes)}</td><td class="num">${fmtN(u.items)}</td>
     <td class="num">${fmtN(u.reform_items)}</td><td class="num">${fmtN(u.emitters)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted small">Nenhuma nota válida.</td></tr>';
   const notes = [
+    models.length && `Notas: ${models.join(', ')}.`,
+    p.registry_only && `${fmtN(p.registry_only)} nota(s) só atualizam o cadastro (NF-e entre empresas ou para outro estado, CF-e SAT, devolução ou entrada): a tributação delas não entra nas regras.`,
     p.reform_items ? '' : 'Nenhum item trouxe IBS, CBS ou IS: os campos da reforma não mudam.',
     p.no_gtin && `${fmtN(p.no_gtin)} item(ns) sem GTIN válido ficaram de fora, porque o catálogo localiza o produto pelo código de barras.`,
     s.simples_ignored && `ICMS, PIS e COFINS de emitente do Simples não foram usados em ${fmtN(s.simples_ignored)} produto(s) por estado.`,
@@ -110,8 +113,8 @@ async function xmlReset() {
 }
 
 async function xmlSend(files) {
-  const list = [...files].filter((f) => /\.(xml|zip)$/i.test(f.name));
-  if (!list.length) { setMsg('#xml-msg', 'Escolha arquivos .xml ou .zip.', 'error'); return; }
+  const list = [...files].filter((f) => XML_FILE.test(f.name));
+  if (!list.length) { setMsg('#xml-msg', 'Escolha arquivos .xml ou compactados (.zip, .rar, .7z, .tar.gz…).', 'error'); return; }
   const data = new FormData();
   list.forEach((f) => data.append('files', f));
   setMsg('#xml-msg', '');
