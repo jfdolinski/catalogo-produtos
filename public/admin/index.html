@@ -814,6 +814,8 @@
             <code>barras</code>, <code>descricao</code>, <code>preco_fabrica</code>, <code>pmc</code> e <code>uf</code>.
             Fica <strong>um PMC por estado</strong> em cada produto: a nova importação substitui o do mesmo estado.
             O produto é localizado pelo código de barras; a descrição só aparece na prévia para conferência.
+            PMC zerado ou vazio entra se a linha tiver o preço de fábrica (o produto fica sem PMC nesse estado).
+            Código repetido no arquivo para o mesmo estado: vale a última linha.
             Produto não encontrado não é criado. <a href="#" id="pmc-model">Baixar modelo (CSV)</a></p>
           <div id="pmc-drop" class="dropzone">
             Arraste o arquivo CSV ou Excel (.xlsx) aqui ou <label class="link">escolha o arquivo<input id="pmc-file" type="file" accept=".csv,.xlsx,.txt" hidden></label>

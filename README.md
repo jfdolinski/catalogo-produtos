@@ -114,7 +114,8 @@ mais 5 em que a cópia ainda é entregue enquanto outra é montada; `CATALOGO_CA
 Eles respondem com `ETag`: quem envia `If-None-Match` recebe `304` se nada mudou, sem baixar de novo.
 
 **PMC:** todo produto da API (por id, por código de barras, na busca e no `catalog.json`) traz `pmc`, a lista dos estados com PMC importado:
-`[{"uf": "PR", "pmc": 16.1, "factory_price": 10.5, "updated_at": "..."}]` (vazia se não houver; `factory_price` pode ser `null`).
+`[{"uf": "PR", "pmc": 16.1, "factory_price": 10.5, "updated_at": "..."}]` (vazia se não houver; `pmc` ou `factory_price` podem ser `null`).
+Na importação, PMC zerado ou vazio entra se a linha tiver o preço de fábrica (o estado fica com `pmc: null`), e código repetido no arquivo para o mesmo estado fica com a última linha.
 O PMC entra pela aba "Importar PMC" da Atualização e não muda a data de alteração do produto; para sincronizar, o ERP baixa `/api/v1/pmc`.
 O `catalog.csv` não traz o PMC.
 | `GET /p/{id}`                          | Página HTML do produto                                    |

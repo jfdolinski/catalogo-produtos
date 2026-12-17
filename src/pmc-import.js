@@ -36,7 +36,7 @@ async function planPmc(rows) {
   const product = db.prepare('SELECT id, name FROM products WHERE id = ?');
   const current = db.prepare('SELECT pmc, factory_price FROM product_pmc WHERE product_id = ? AND uf = ?');
   const seen = new Map();
-  return mapSeries(rows, async (row) => {
+  const plan = await mapSeries(rows, async (row) => {
     const barcode = clean(row.barcode);
     const item = { line: row.line, ref: barcode, description: clean(row.description, 300), uf: clean(row.uf).toUpperCase(),
       pmc: null, factory_price: null, old_pmc: null, id: null, name: '', action: 'create', warning: '' };
@@ -47,24 +47,17 @@ async function planPmc(rows) {
       if (!UFS.includes(item.uf)) throw new HttpError(400, `UF inválida (${row.uf})`);
       item.pmc = parsePrice(row.pmc, 'PMC');
       item.factory_price = parsePrice(row.factory_price, 'Preço de fábrica');
-      if (item.pmc === null) return { ...item, action: 'skip', error: 'sem PMC' };
-      if (item.pmc <= 0) return { ...item, action: 'skip', error: 'PMC zerado' };
-      if (item.factory_price !== null && item.factory_price > item.pmc) item.warning = 'Preço de fábrica maior que o PMC';
+      // PMC zerado vale como "sem PMC": a linha entra se tiver o preço de fábrica
+      if (item.pmc !== null && item.pmc <= 0) item.pmc = null;
+      if (item.factory_price !== null && item.factory_price <= 0) item.factory_price = null;
+      if (item.pmc === null && item.factory_price === null) return { ...item, action: 'skip', error: 'sem PMC e sem preço de fábrica' };
+      if (item.pmc === null) item.warning = 'Sem PMC: grava só o preço de fábrica';
+      else if (item.factory_price !== null && item.factory_price > item.pmc) item.warning = 'Preço de fábrica maior que o PMC';
 
       const id = await find(barcode, '');
       if (!id) return { ...item, action: 'not_found', error: 'produto não encontrado' };
       item.id = id;
       item.name = (await product.get(id)).name;
-
-      // O mesmo produto e estado duas vezes (ex.: dois códigos do mesmo produto): só aceita se os valores baterem
-      const key = `${id}|${item.uf}`;
-      const values = `${item.pmc}|${item.factory_price}`;
-      if (seen.has(key)) {
-        const prev = seen.get(key);
-        if (prev.values !== values) throw new HttpError(400, `Outro PMC para o mesmo produto e UF (linha ${prev.line})`);
-        return { ...item, action: 'unchanged', warning: `Mesmo produto e UF da linha ${prev.line}` };
-      }
-      seen.set(key, { values, line: row.line });
 
       const old = await current.get(id, item.uf);
       if (old) {
@@ -72,12 +65,19 @@ async function planPmc(rows) {
         const samePf = item.factory_price === null || item.factory_price === num(old.factory_price);
         item.action = item.pmc === item.old_pmc && samePf ? 'unchanged' : 'update';
       }
+      seen.set(`${id}|${item.uf}`, row.line);
       return item;
     } catch (e) {
       if (!(e instanceof HttpError)) throw e;
       return { ...item, action: 'error', error: e.message };
     }
   });
+  // O mesmo produto e estado mais de uma vez (código repetido ou dois códigos do mesmo produto): vale a última linha
+  for (const p of plan) {
+    const last = p.id && seen.get(`${p.id}|${p.uf}`);
+    if (last && last !== p.line) Object.assign(p, { action: 'skip', error: `Repetido: vale a linha ${last}` });
+  }
+  return plan;
 }
 
 const countPlan = (plan) => {
@@ -107,7 +107,7 @@ const PMC_CSV_HEADER = ['produto_id', 'codigos_barras', 'nome', 'uf', 'preco_fab
 export function pmcCsv(items) {
   const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const lines = [PMC_CSV_HEADER.join(';')];
-  for (const r of items) lines.push([r.product_id, r.barcodes.join('|'), r.name, r.uf, r.factory_price?.toFixed(2), r.pmc.toFixed(2), r.updated_at].map(cell).join(';'));
+  for (const r of items) lines.push([r.product_id, r.barcodes.join('|'), r.name, r.uf, r.factory_price?.toFixed(2), r.pmc?.toFixed(2), r.updated_at].map(cell).join(';'));
   return `\uFEFF${lines.join('\r\n')}\r\n`;
 }
 

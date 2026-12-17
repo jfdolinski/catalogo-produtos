@@ -468,11 +468,13 @@ ALTER TABLE name_rules ADD COLUMN IF NOT EXISTS whole_word integer NOT NULL DEFA
 CREATE TABLE IF NOT EXISTS product_pmc (
   product_id    integer NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   uf            text NOT NULL,
-  pmc           numeric(12,2) NOT NULL,
+  pmc           numeric(12,2),
   factory_price numeric(12,2),
   updated_at    text NOT NULL DEFAULT sqlite_datetime('now'),
   PRIMARY KEY (product_id, uf)
 );
+-- PMC pode ficar vazio quando o arquivo traz só o preço de fábrica
+ALTER TABLE product_pmc ALTER COLUMN pmc DROP NOT NULL;
 
 -- Serviços: o produto pode ser "produto" (usa NCM) ou "serviço" (usa NBS e alíquotas por município)
 ALTER TABLE products ADD COLUMN IF NOT EXISTS tax_type text NOT NULL DEFAULT 'product';

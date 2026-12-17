@@ -319,26 +319,28 @@ try {
   ok('vínculo gravado', pe.ncm === '33049910' && pe.tax_origin === '2', [pe.ncm, pe.tax_origin]);
 
   // ---- PMC por estado
-  const pmcCsv = `Barras;Descrição;Preço Fábrica;PMC;UF\n${E};Prod;10,50;14,52;PR\n${E};Prod;R$ 10,62;14,68;sp\n${E};Prod;;15,00;XX\n7890000000000;Nada;1;2;PR\n${E};Prod;1;;RJ\n`;
+  const pmcCsv = `Barras;Descrição;Preço Fábrica;PMC;UF\n${E};Prod;10,50;14,50;PR\n${E};Prod;10,50;14,52;PR\n${E};Prod;R$ 10,62;14,68;sp\n${E};Prod;;15,00;XX\n7890000000000;Nada;1;2;PR\n${E};Prod;1;0;RJ\n${E};Prod;0;;MG\n`;
   const mpv = await upload('/api/admin/pmc/import/preview', [['file', 'pmc.csv', pmcCsv]]);
   const ms = mpv.b.summary ?? {};
-  ok('prévia de PMC', mpv.s === 200 && ms.create === 2 && ms.error === 1 && ms.not_found === 1 && ms.skip === 1, mpv.b.summary ?? mpv.b);
+  ok('prévia de PMC', mpv.s === 200 && ms.create === 3 && ms.error === 1 && ms.not_found === 1 && ms.skip === 2, mpv.b.summary ?? mpv.b);
+  ok('código repetido: vale a última linha', mpv.b.plan[0].action === 'skip' && mpv.b.plan[0].error === `Repetido: vale a linha ${mpv.b.plan[1].line}` && mpv.b.plan[1].action === 'create', mpv.b.plan.slice(0, 2));
+  ok('PMC zerado entra com o preço de fábrica', mpv.b.plan[5].action === 'create' && mpv.b.plan[5].pmc === null && mpv.b.plan[5].factory_price === 1 && mpv.b.plan[6].action === 'skip', mpv.b.plan.slice(5));
   ok('grava PMC', (await api('POST', '/api/admin/pmc/import/apply', { rows: mpv.b.rows })).s === 200);
   const pid = (await api('GET', `/api/admin/barcodes/${E}`)).b?.id ?? pe.id;
   let pmcs = (await api('GET', `/api/admin/products/${pid}`)).b.pmc;
-  ok('um PMC por UF', pmcs?.length === 2 && pmcs[0].uf === 'PR' && pmcs[0].pmc === 14.52 && pmcs[1].uf === 'SP' && pmcs[1].factory_price === 10.62, pmcs);
+  ok('um PMC por UF', pmcs?.length === 3 && pmcs[0].uf === 'PR' && pmcs[0].pmc === 14.52 && pmcs[1].uf === 'RJ' && pmcs[1].pmc === null && pmcs[1].factory_price === 1 && pmcs[2].uf === 'SP' && pmcs[2].factory_price === 10.62, pmcs);
   const mpv2 = await upload('/api/admin/pmc/import/preview', [['file', 'pmc.csv', `barras;pmc;uf\n${E};16,10;PR\n${E};14,68;SP\n`]]);
   ok('reimportação atualiza só o que mudou', mpv2.b.summary?.update === 1 && mpv2.b.summary?.unchanged === 1 && mpv2.b.plan[0].old_pmc === 14.52, mpv2.b.summary);
   await api('POST', '/api/admin/pmc/import/apply', { rows: mpv2.b.rows });
   pmcs = (await api('GET', `/api/admin/products/${pid}`)).b.pmc;
-  ok('substitui o PMC do estado e mantém o preço de fábrica', pmcs.length === 2 && pmcs[0].pmc === 16.1 && pmcs[0].factory_price === 10.5, pmcs);
+  ok('substitui o PMC do estado e mantém o preço de fábrica', pmcs.length === 3 && pmcs[0].pmc === 16.1 && pmcs[0].factory_price === 10.5, pmcs);
   // PMC na API do ERP: no produto (por código de barras) e na tabela para baixar
   const pubP = await (await fetch(`${base}/api/v1/barcodes/${E}`)).json();
-  ok('API do produto traz o PMC por estado', pubP.pmc?.length === 2 && pubP.pmc[0].uf === 'PR' && pubP.pmc[0].pmc === 16.1 && /T.*Z$/.test(pubP.pmc[0].updated_at), pubP.pmc);
+  ok('API do produto traz o PMC por estado', pubP.pmc?.length === 3 && pubP.pmc[0].uf === 'PR' && pubP.pmc[0].pmc === 16.1 && /T.*Z$/.test(pubP.pmc[0].updated_at), pubP.pmc);
   const tab = await (await fetch(`${base}/api/v1/pmc?uf=sp`)).json();
   ok('tabela de PMC por estado', tab.uf === 'SP' && tab.total === 1 && tab.items[0].product_id === pid && tab.items[0].barcodes.includes(E) && tab.items[0].pmc === 14.68, tab);
   const tabCsv = await (await fetch(`${base}/api/v1/pmc.csv`)).text();
-  ok('tabela de PMC em CSV', tabCsv.includes('produto_id;codigos_barras;nome;uf;preco_fabrica;pmc;atualizado_em') && tabCsv.includes(`"${E}"`) && tabCsv.includes('"16.10"'), tabCsv.slice(0, 300));
+  ok('tabela de PMC em CSV', tabCsv.includes('produto_id;codigos_barras;nome;uf;preco_fabrica;pmc;atualizado_em') && tabCsv.includes(`"${E}"`) && tabCsv.includes('"16.10"') && tabCsv.includes('"RJ";"1.00";""'), tabCsv.slice(0, 300));
   ok('tabela de PMC recusa UF inválida', (await fetch(`${base}/api/v1/pmc?uf=XX`)).status === 400);
 
   // ---- Preços da concorrência (JSON colado)
