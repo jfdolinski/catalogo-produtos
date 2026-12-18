@@ -335,6 +335,7 @@ table.barcodes td:last-child { width: 1%; }
 .bc-code-cell { display: flex; gap: 6px; align-items: center; }
 .bc-google { flex: none; font-size: 12px; text-decoration: none; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; white-space: nowrap; }
 .bc-google:hover { background: var(--selected); }
+.code-links { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
 
 .dropzone { border: 2px dashed var(--border); border-radius: 10px; padding: 20px; text-align: center; }
 .dropzone.over { border-color: var(--accent); background: var(--selected); }

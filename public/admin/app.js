@@ -412,19 +412,7 @@ function msg(text, kind = 'ok') {
 function addBarcodeRow(b = {}) {
   const row = $('#barcode-row').content.firstElementChild.cloneNode(true);
   const input = $('.bc-code', row);
-  const google = $('.bc-google', row);
-  const preco = $('.bc-preco', row);
-  const syncGoogle = () => {
-    const code = input.value.trim();
-    google.classList.toggle('hidden', !code);
-    google.href = googleImagesUrl(code);
-    preco.classList.toggle('hidden', !code);
-    preco.href = menorPrecoUrl(code);
-    preco.title = menorPrecoTitle();
-  };
-  input.addEventListener('input', syncGoogle);
   input.value = b.code || '';
-  syncGoogle();
   $('.bc-dates', row).textContent = datesText(b);
   $('.bc-type', row).value = b.code ? b.type : '';
   $('.bc-note', row).value = b.note || '';
@@ -523,6 +511,21 @@ function updateTabCounts() {
   $('#ptab-images-count').textContent = images || '';
   $('#ptab-barcodes-count').textContent = codes || '';
   $('#ptab-medicine-count').textContent = form.elements.is_medicine.checked ? (window.activeCount?.() || '✓') : '';
+  renderCodeLinks();
+}
+
+// Pesquisa pelos códigos de barras do produto: Google Imagens na aba Imagens, Menor Preço na aba Preços Concorrência
+function renderCodeLinks() {
+  const codes = [...new Set([...$('#barcode-rows').children].map((r) => $('.bc-code', r).value.trim()).filter(Boolean))];
+  const links = (label, title, url, text) => (codes.length
+    ? `<span class="muted small">${label}</span> ${codes.map((c) => `<a class="bc-google" href="${esc(url(c))}" target="_blank" rel="noopener" title="${esc(title)}">${text} ${esc(c)}</a>`).join(' ')}`
+    : '');
+  const img = links('Pesquisar imagens:', 'Pesquisar este código no Google Imagens', googleImagesUrl, '🔍 Google');
+  const cp = links('Consultar preços:', menorPrecoTitle(), menorPrecoUrl, '💲 Menor Preço');
+  $('#img-search').innerHTML = img;
+  $('#img-search').classList.toggle('hidden', !img);
+  $('#cp-search').innerHTML = cp;
+  $('#cp-search').classList.toggle('hidden', !cp);
 }
 
 // Alteração só de imagens: atualiza a aba sem apagar o que foi digitado e não salvo nas outras abas

@@ -1094,6 +1094,7 @@
 
         <!-- Imagens -->
         <div class="prod-pane" data-pane="images">
+          <div id="img-search" class="code-links hidden"></div>
           <p id="images-new" class="empty small hidden">Salve o produto para poder adicionar imagens.</p>
           <div id="images-block">
             <div id="review-images" class="review-item"></div>
@@ -1209,6 +1210,7 @@
 
         <!-- Preços da concorrência -->
         <div class="prod-pane" data-pane="competitors">
+          <div id="cp-search" class="code-links hidden"></div>
           <p id="cp-new" class="empty small hidden">Os preços da concorrência podem ser colados depois de salvar o produto.</p>
           <div id="cp-edit">
             <textarea id="p-cp-paste" rows="2" placeholder="Cole aqui o JSON da consulta de preços (Ctrl+V)"></textarea>
@@ -1477,8 +1479,6 @@
     <tr>
       <td><div class="bc-code-cell">
         <input class="bc-code" placeholder="7891234567895">
-        <a class="bc-google hidden" target="_blank" rel="noopener" title="Pesquisar este código no Google Imagens">🔍 Google</a>
-        <a class="bc-google bc-preco hidden" target="_blank" rel="noopener" title="Abre o Menor Preço (Nota Paraná) com este código, na cidade da sua empresa">💲 Preço</a>
       </div><small class="fd bc-dates"></small></td>
       <td><input class="bc-type" placeholder="auto"></td>
       <td><input class="bc-note" placeholder="ex.: caixa com 12"></td>
