@@ -546,7 +546,7 @@ code.wrap { word-break: break-all; }
 .dict-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 #dict-preview { margin: 8px 0 16px; }
 .dict-table td { vertical-align: top; }
-.dict-table mark { background: #fde68a; color: inherit; padding: 0 1px; border-radius: 2px; }
+.dict-table mark { background: #fde68a; color: #1d2330; padding: 0 1px; border-radius: 2px; }
 .dict-table .after mark { background: #bbf7d0; }
 .dict-test { margin: 12px 0; display: grid; gap: 8px; }
 .dict-test-row { display: flex; gap: 8px; flex-wrap: wrap; }
