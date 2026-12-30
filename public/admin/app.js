@@ -772,6 +772,8 @@ bulkForm.querySelectorAll('[data-enable]').forEach((cb) => cb.addEventListener('
 $('#bulk-go').addEventListener('click', () => {
   bulkForm.reset();
   bulkForm.querySelectorAll('[data-enable]').forEach((cb) => { bulkForm.elements[cb.dataset.enable].disabled = true; });
+  window.bulkActives.set([]);
+  $('#bulk-dcb').classList.add('hidden');
   const filterName = FILTER_LABELS[state.filter] || 'Todos';
   const q = $('#search').value.trim();
   $('#bulk-target').textContent = state.bulk.all
@@ -785,6 +787,8 @@ $('#bulk-dialog').addEventListener('close', async () => {
   const set = {};
   bulkForm.querySelectorAll('[data-enable]').forEach((cb) => { if (cb.checked) set[cb.dataset.enable] = bulkForm.elements[cb.dataset.enable].value; });
   if (bulkForm.elements.active.value !== '') set.active = bulkForm.elements.active.value === '1';
+  if (bulkForm.elements.is_medicine.value !== '') set.is_medicine = bulkForm.elements.is_medicine.value === '1';
+  if ($('#bulk-dcb-on').checked) set.dcb = window.bulkActives.get();
   const body = {
     set,
     actions: { resolve: bulkForm.elements.resolve.checked, confirm_images: bulkForm.elements.confirm_images.checked },

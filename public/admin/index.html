@@ -1254,6 +1254,25 @@
           <option value="1">ativar (aparece no catálogo)</option>
           <option value="0">desativar (sai do catálogo)</option>
         </select>
+        <label for="bulk-medicine">Medicamento</label>
+        <select name="is_medicine" id="bulk-medicine">
+          <option value="">não alterar</option>
+          <option value="1">Este produto é um medicamento</option>
+          <option value="0">não é medicamento</option>
+        </select>
+      </div>
+      <label class="check"><input type="checkbox" id="bulk-dcb-on"> Princípios ativos (DCB)</label>
+      <div id="bulk-dcb" class="bulk-dcb hidden">
+        <div class="dcb-picker">
+          <input id="bulk-dcb-search" type="search" placeholder="Digite o nome, o número DCB ou o CAS para adicionar" aria-label="Buscar princípio ativo" autocomplete="off">
+          <ul id="bulk-dcb-options" class="dcb-options hidden"></ul>
+        </div>
+        <table id="bulk-actives-table" class="tax-table hidden">
+          <thead><tr><th>Princípio ativo</th><th>Concentração</th><th></th></tr></thead>
+          <tbody id="bulk-actives-rows"></tbody>
+        </table>
+        <p id="bulk-actives-empty" class="small">Nenhum escolhido: aplicar assim <strong>apaga</strong> os princípios ativos dos produtos.</p>
+        <p class="muted small">Esta lista troca a que cada produto tem hoje. Concentração em branco mantém a que o produto já tem para o mesmo princípio ativo.</p>
       </div>
       <label class="check"><input type="checkbox" name="resolve"> Marcar pendentes como atualizados</label>
       <label class="check"><input type="checkbox" name="confirm_images"> Confirmar imagens atuais (renova o prazo; ignora itens só com imagem padrão)</label>

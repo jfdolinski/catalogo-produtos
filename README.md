@@ -194,8 +194,9 @@ baixa a foto quando só há a imagem padrão; os itens **continuam pendentes** p
 `POST /api/admin/autofill/start` (`{ target, limit, skip_checked }`), `POST /api/admin/autofill/stop`.
 
 **Edição em massa** — na aba Produtos, "☑ Edição em massa": marque itens (ou "todos do filtro atual") e altere
-categoria, marca, unidade, ativo/inativo, marque como atualizados ou confirme as imagens. API: `POST /api/admin/bulk`
-com `{ ids | filter, set: { category, brand, unit, active }, actions: { resolve, confirm_images } }`.
+categoria, marca, unidade, NCM, ativo/inativo, medicamento e princípios ativos (DCB), marque como atualizados ou confirme as imagens. API: `POST /api/admin/bulk`
+com `{ ids | filter, set: { category, brand, unit, ncm, active, is_medicine, dcb: [{ id, concentration }] }, actions: { resolve, confirm_images } }`.
+`dcb` troca a lista do produto (vazia, apaga); concentração em branco mantém a que ele já tem para o mesmo princípio ativo.
 
 Outros endpoints: `GET /api/admin/lookup/{codigo}` (busca externa), `POST /api/admin/products/{id}/images/from-url`
 (`{ url }` ou `{ urls }`), `GET /api/admin/product-ids?<filtro>=1&order=requests`.

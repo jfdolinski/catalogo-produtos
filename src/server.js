@@ -1818,6 +1818,15 @@ admin.post('/autofill/stop', (_req, res) => {
 
 // ---- Edição em massa ---------------------------------------------------------
 
+// Concentração em branco mantém a que o produto já tem para o mesmo princípio ativo
+async function bulkActives(id, list) {
+  const current = new Map((await activesOf([id])).map((a) => [a.id, a.concentration]));
+  const merged = list.map((x) => ({ id: Number(x?.id), concentration: String(x?.concentration ?? '').trim() || current.get(Number(x?.id)) || '' }));
+  if (!(await replaceProductDcb(id, merged))) return false;
+  await trackFields(id, {}, { dcb: JSON.stringify(merged) });
+  return true;
+}
+
 admin.post('/bulk', async (req, res) => {
   const ids = Array.isArray(req.body.ids)
     ? [...new Set(req.body.ids.map(Number).filter(Boolean))]
@@ -1826,15 +1835,21 @@ admin.post('/bulk', async (req, res) => {
   const set = {};
   for (const f of ['category', 'brand', 'manufacturer', 'unit']) if (typeof req.body.set?.[f] === 'string') set[f] = req.body.set[f].trim();
   if (typeof req.body.set?.active === 'boolean') set.active = req.body.set.active ? 1 : 0;
+  if (typeof req.body.set?.is_medicine === 'boolean') set.is_medicine = req.body.set.is_medicine ? 1 : 0;
   if (typeof req.body.set?.ncm === 'string') set.ncm = req.body.set.ncm.trim() ? cleanNcmCode(req.body.set.ncm) : '';
+  const dcb = req.body.set?.dcb; // lista de princípios ativos: troca a do produto; vazia, apaga
+  if (dcb !== undefined && !Array.isArray(dcb)) throw new HttpError(400, 'dcb deve ser uma lista');
   const actions = req.body.actions || {};
-  if (!Object.keys(set).length && !actions.resolve && !actions.confirm_images) throw new HttpError(400, 'Nenhuma alteração escolhida');
+  if (!Object.keys(set).length && !dcb && !actions.resolve && !actions.confirm_images) throw new HttpError(400, 'Nenhuma alteração escolhida');
 
   const out = { products: ids.length, changed: 0, resolved: 0, images_confirmed: 0, images_skipped: 0 };
   await tx(async () => {
     for (const id of ids) {
       if (!(await db.prepare('SELECT 1 FROM products WHERE id = ?').get(id))) continue;
-      if (Object.keys(set).length && (await applyFields(id, set, { renew: false })).length) out.changed++;
+      const fields = Object.keys(set).length ? await applyFields(id, set, { renew: false }) : [];
+      const activesChanged = !!dcb && (await bulkActives(id, dcb));
+      if (activesChanged) await touch(id, 'data');
+      if (fields.length || activesChanged) out.changed++;
       if (actions.resolve && (await resolvePending(id))) out.resolved++;
       if (actions.confirm_images) {
         if ((await hasRealImage(id)) && !(await db.prepare('SELECT 1 FROM images WHERE product_id = ? AND is_placeholder = 1').get(id))) {

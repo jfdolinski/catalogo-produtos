@@ -291,6 +291,24 @@ try {
     dcb: [{ id: ibu.id, concentration: '200 mg' }, { id: dcb.b.id, concentration: '500 mg' }] });
   ok('produto herda o controle da DCB (e ignora o enviado)', med.s === 200 && med.b.med_controlled === 'B1' && med.b.med_stripe === 'Tarja preta'
     && med.b.actives[1].controlled === 'B1' && !('med_type' in med.b), [med.b.error, med.b.med_controlled, med.b.med_stripe]);
+
+  // Edição em massa: medicamento e princípios ativos
+  const m1 = (await api('POST', '/api/admin/products', { name: 'Massa um', is_medicine: true, dcb: [{ id: dcb.b.id, concentration: '1 g' }] })).b.id;
+  const m2 = (await api('POST', '/api/admin/products', { name: 'Massa dois' })).b.id;
+  const get = async (id) => (await api('GET', `/api/admin/products/${id}`)).b;
+  const activesText = (p) => p.actives.map((a) => `${a.id}:${a.concentration}`).join();
+  const bm = await api('POST', '/api/admin/bulk', { ids: [m1, m2], set: { is_medicine: true, dcb: [{ id: dcb.b.id }, { id: ibu.id, concentration: '200 mg' }] } });
+  const [b1, b2] = [await get(m1), await get(m2)];
+  ok('em massa: medicamento e princípios ativos', bm.s === 200 && bm.b.changed === 2 && b2.is_medicine && b2.med_controlled === 'B1' && activesText(b2) === `${dcb.b.id}:,${ibu.id}:200 mg`, [bm.b, activesText(b2)]);
+  ok('em massa: concentração em branco mantém a do produto', activesText(b1) === `${dcb.b.id}:1 g,${ibu.id}:200 mg`, activesText(b1));
+  const bad = await api('POST', '/api/admin/bulk', { ids: [m1, m2], set: { is_medicine: false, dcb: [{ id: 999999 }] } });
+  ok('em massa: DCB inexistente não altera nada', bad.s === 400 && (await get(m1)).is_medicine && activesText(await get(m1)) === activesText(b1), bad.b);
+  ok('em massa: só DCB, já igual, não conta como alterado', (await api('POST', '/api/admin/bulk', { ids: [m1], set: { dcb: [{ id: dcb.b.id }, { id: ibu.id }] } })).b.changed === 0);
+  await api('POST', '/api/admin/bulk', { ids: [m1, m2], set: { dcb: [] } });
+  ok('em massa: lista vazia apaga', !(await get(m1)).actives.length && !(await get(m2)).actives.length && (await get(m1)).is_medicine);
+  ok('em massa: deixa de ser medicamento', (await api('POST', '/api/admin/bulk', { ids: [m1], set: { is_medicine: false } })).b.changed === 1 && !(await get(m1)).is_medicine);
+  for (const id of [m1, m2]) await api('DELETE', `/api/admin/products/${id}`);
+
   await api('PUT', `/api/admin/dcb/${dcb.b.id}`, { controlled: '', stripe: '' });
   const med2 = (await api('GET', `/api/admin/products/${p1.b.id}`)).b;
   ok('mudança na DCB vale para o produto', med2.med_controlled === '' && med2.med_stripe === 'Tarja vermelha', [med2.med_controlled, med2.med_stripe]);

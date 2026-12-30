@@ -273,6 +273,9 @@ select { font: inherit; color: inherit; padding: 6px 8px; border: 1px solid var(
 .bulk-fields label.check input, .merge-dialog label.check input { width: auto; }
 .merge-dialog label.check { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
 .bulk-fields input:disabled { opacity: .5; }
+.bulk-dcb { margin: 0 0 12px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+.bulk-dcb p { margin: 8px 0 0; }
+.bulk-dcb .dcb-options { position: static; max-height: 180px; box-shadow: none; } /* dentro da janela: empurra o conteúdo em vez de ser cortada */
 
 /* Mesclagem */
 .list-tools { display: flex; justify-content: space-between; align-items: center; padding: 0 12px 6px; }

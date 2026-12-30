@@ -1,104 +1,132 @@
 // Lista DCB: escolha de vários princípios ativos na aba Medicamento, cadastro e importação por arquivo.
 // Usa $, api, esc, fmtN e can de app.js, e setMsg de update.js.
 
-// =================================================================== Aba Medicamento
-const actives = { list: [], timer: null, seq: 0, options: [], highlight: -1 };
+// Tarja e controle vêm da DCB (valem para todos os medicamentos com o princípio ativo): aqui só aparecem
+const controlBadge = (a) => (a.controlled || a.stripe
+  ? `<div class="small"><span class="imp-chip ${a.controlled ? 'error' : ''}">${esc([a.controlled && `Controlado ${a.controlled}`, a.stripe].filter(Boolean).join(' · '))}</span></div>`
+  : '');
 
-window.setActives = (list) => {
-  actives.list = list.map((a) => ({ id: a.id, name: a.name, code: a.code, cas: a.cas, controlled: a.controlled || '', stripe: a.stripe || '', concentration: a.concentration || '' }));
-  renderActives();
-  syncMedicine();
-  closeDcbOptions();
-  $('#dcb-search').value = '';
-};
-window.getActives = () => actives.list.map(({ id, concentration }) => ({ id, concentration }));
-window.activeCount = () => actives.list.length;
+// =================================================================== Escolha dos princípios ativos
+// Usada no cadastro do produto e na edição em massa: cada uma com a sua lista. onChange: ao adicionar ou remover.
+function createActivesPicker({ search, options, table, rows, empty }, onChange = () => {}) {
+  const st = { list: [], timer: null, seq: 0, options: [], highlight: -1 };
+
+  function render() {
+    const has = st.list.length > 0;
+    $(table).classList.toggle('hidden', !has);
+    $(empty).classList.toggle('hidden', has);
+    $(rows).innerHTML = st.list.map((a, i) => `<tr>
+      <td><strong>${esc(a.name)}</strong>${a.code || a.cas ? `<div class="muted small">${esc([a.code && `DCB ${a.code}`, a.cas && `CAS ${a.cas}`].filter(Boolean).join(' · '))}</div>` : ''}${controlBadge(a)}</td>
+      <td><input data-conc="${i}" value="${esc(a.concentration)}" placeholder="ex.: 500 mg" aria-label="Concentração de ${esc(a.name)}"></td>
+      <td><button type="button" class="icon" data-rm="${i}" title="Remover" aria-label="Remover ${esc(a.name)}">✕</button></td></tr>`).join('');
+    $(rows).querySelectorAll('[data-conc]').forEach((el) => {
+      el.addEventListener('input', () => { st.list[el.dataset.conc].concentration = el.value; });
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); }); // não envia o formulário
+    });
+    $(rows).querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => {
+      st.list.splice(Number(b.dataset.rm), 1);
+      render();
+      onChange();
+    }));
+  }
+
+  function close() {
+    clearTimeout(st.timer);
+    st.seq++; // descarta a busca que ainda não voltou
+    $(options).classList.add('hidden');
+    st.options = [];
+    st.highlight = -1;
+  }
+
+  function add(d) {
+    st.list.push({ id: d.id, name: d.name, code: d.code, cas: d.cas, controlled: d.controlled, stripe: d.stripe, concentration: '' });
+    render();
+    onChange();
+    $(search).value = '';
+    close();
+    $(search).focus();
+  }
+
+  async function find() {
+    const q = $(search).value.trim();
+    if (q.length < 2) return close();
+    const seq = ++st.seq;
+    let r;
+    try { r = await api('GET', `/api/admin/dcb?q=${encodeURIComponent(q)}&active=1&limit=15`); } catch { return; }
+    if (seq !== st.seq) return; // resposta de uma busca antiga
+    st.options = r.items.filter((d) => !st.list.some((a) => a.id === d.id));
+    st.highlight = st.options.length ? 0 : -1;
+    renderOptions(q, r.total);
+  }
+
+  function renderOptions(q, total) {
+    const box = $(options);
+    box.classList.remove('hidden');
+    box.innerHTML = st.options.length
+      ? st.options.map((d, i) => `<li data-i="${i}" class="${i === st.highlight ? 'active' : ''}"><strong>${esc(d.name)}</strong>
+          <span class="muted small">${esc([d.code && `DCB ${d.code}`, d.cas && `CAS ${d.cas}`].filter(Boolean).join(' · '))}</span></li>`).join('')
+      : `<li class="muted small none">${total ? 'Já adicionado.' : `Nada encontrado para "${esc(q)}".${can('dcb') ? ' Cadastre ou importe na tela DCB.' : ''}`}</li>`;
+    box.querySelectorAll('li[data-i]').forEach((li) => {
+      // mousedown: acontece antes de o campo perder o foco e fechar a lista
+      li.addEventListener('mousedown', (e) => { e.preventDefault(); add(st.options[li.dataset.i]); });
+    });
+  }
+
+  $(search).addEventListener('input', () => {
+    clearTimeout(st.timer);
+    st.timer = setTimeout(find, 200);
+  });
+  $(search).addEventListener('blur', () => setTimeout(close, 100));
+  $(search).addEventListener('keydown', (e) => {
+    const n = st.options.length;
+    if (e.key === 'Enter') { // não envia o formulário
+      e.preventDefault();
+      if (n && st.highlight >= 0) add(st.options[st.highlight]);
+    } else if (e.key === 'Escape') {
+      if (!$(options).classList.contains('hidden')) e.preventDefault(); // fecha só a lista, não a janela
+      close();
+    } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n) {
+      e.preventDefault();
+      st.highlight = (st.highlight + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+      $(options).querySelectorAll('li').forEach((li, i) => {
+        li.classList.toggle('active', i === st.highlight);
+        if (i === st.highlight) li.scrollIntoView({ block: 'nearest' });
+      });
+    }
+  });
+
+  return {
+    set(list) {
+      st.list = list.map((a) => ({ id: a.id, name: a.name, code: a.code, cas: a.cas, controlled: a.controlled || '', stripe: a.stripe || '', concentration: a.concentration || '' }));
+      render();
+      close();
+      $(search).value = '';
+    },
+    get: () => st.list.map(({ id, concentration }) => ({ id, concentration })),
+    count: () => st.list.length,
+  };
+}
+
+// =================================================================== Aba Medicamento
+const productActives = createActivesPicker({ search: '#dcb-search', options: '#dcb-options', table: '#actives-table', rows: '#actives-rows', empty: '#actives-empty' }, () => updateTabCounts());
+window.setActives = (list) => { productActives.set(list); syncMedicine(); };
+window.getActives = productActives.get;
+window.activeCount = productActives.count;
 
 function syncMedicine() {
   $('#med-fields').classList.toggle('hidden', !$('#is-medicine').checked);
 }
 $('#is-medicine').addEventListener('change', () => { syncMedicine(); updateTabCounts(); });
 
-// Tarja e controle vêm da DCB (valem para todos os medicamentos com o princípio ativo): aqui só aparecem
-const controlBadge = (a) => (a.controlled || a.stripe
-  ? `<div class="small"><span class="imp-chip ${a.controlled ? 'error' : ''}">${esc([a.controlled && `Controlado ${a.controlled}`, a.stripe].filter(Boolean).join(' · '))}</span></div>`
-  : '');
-
-function renderActives() {
-  const has = actives.list.length > 0;
-  $('#actives-table').classList.toggle('hidden', !has);
-  $('#actives-empty').classList.toggle('hidden', has);
-  $('#actives-rows').innerHTML = actives.list.map((a, i) => `<tr>
-    <td><strong>${esc(a.name)}</strong>${a.code || a.cas ? `<div class="muted small">${esc([a.code && `DCB ${a.code}`, a.cas && `CAS ${a.cas}`].filter(Boolean).join(' · '))}</div>` : ''}${controlBadge(a)}</td>
-    <td><input data-conc="${i}" value="${esc(a.concentration)}" placeholder="ex.: 500 mg" aria-label="Concentração de ${esc(a.name)}"></td>
-    <td><button type="button" class="icon" data-rm="${i}" title="Remover" aria-label="Remover ${esc(a.name)}">✕</button></td></tr>`).join('');
-  $('#actives-rows').querySelectorAll('[data-conc]').forEach((el) => el.addEventListener('input', () => { actives.list[el.dataset.conc].concentration = el.value; }));
-  $('#actives-rows').querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => {
-    actives.list.splice(Number(b.dataset.rm), 1);
-    renderActives();
-    updateTabCounts();
-  }));
-}
-
-function closeDcbOptions() {
-  $('#dcb-options').classList.add('hidden');
-  actives.options = [];
-  actives.highlight = -1;
-}
-
-async function searchDcbOptions() {
-  const q = $('#dcb-search').value.trim();
-  if (q.length < 2) return closeDcbOptions();
-  const seq = ++actives.seq;
-  let r;
-  try { r = await api('GET', `/api/admin/dcb?q=${encodeURIComponent(q)}&active=1&limit=15`); } catch { return; }
-  if (seq !== actives.seq) return; // resposta de uma busca antiga
-  actives.options = r.items.filter((d) => !actives.list.some((a) => a.id === d.id));
-  actives.highlight = actives.options.length ? 0 : -1;
-  renderDcbOptions(q, r.total);
-}
-
-function renderDcbOptions(q, total) {
-  const box = $('#dcb-options');
-  box.classList.remove('hidden');
-  box.innerHTML = actives.options.length
-    ? actives.options.map((d, i) => `<li data-i="${i}" class="${i === actives.highlight ? 'active' : ''}"><strong>${esc(d.name)}</strong>
-        <span class="muted small">${esc([d.code && `DCB ${d.code}`, d.cas && `CAS ${d.cas}`].filter(Boolean).join(' · '))}</span></li>`).join('')
-    : `<li class="muted small none">${total ? 'Já adicionado.' : `Nada encontrado para "${esc(q)}".${can('dcb') ? ' Cadastre ou importe na tela DCB.' : ''}`}</li>`;
-  box.querySelectorAll('li[data-i]').forEach((li) => {
-    // mousedown: acontece antes de o campo perder o foco e fechar a lista
-    li.addEventListener('mousedown', (e) => { e.preventDefault(); addActive(actives.options[li.dataset.i]); });
-  });
-}
-
-function addActive(d) {
-  actives.list.push({ id: d.id, name: d.name, code: d.code, cas: d.cas, controlled: d.controlled, stripe: d.stripe, concentration: '' });
-  renderActives();
-  updateTabCounts();
-  $('#dcb-search').value = '';
-  closeDcbOptions();
-  $('#dcb-search').focus();
-}
-
-$('#dcb-search').addEventListener('input', () => {
-  clearTimeout(actives.timer);
-  actives.timer = setTimeout(searchDcbOptions, 200);
-});
-$('#dcb-search').addEventListener('blur', () => setTimeout(closeDcbOptions, 100));
-$('#dcb-search').addEventListener('keydown', (e) => {
-  const n = actives.options.length;
-  if (e.key === 'Enter') { // não envia o formulário do produto
-    e.preventDefault();
-    if (n && actives.highlight >= 0) addActive(actives.options[actives.highlight]);
-  } else if (e.key === 'Escape') closeDcbOptions();
-  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n) {
-    e.preventDefault();
-    actives.highlight = (actives.highlight + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
-    $('#dcb-options').querySelectorAll('li').forEach((li, i) => {
-      li.classList.toggle('active', i === actives.highlight);
-      if (i === actives.highlight) li.scrollIntoView({ block: 'nearest' });
-    });
-  }
+// =================================================================== Edição em massa: princípios ativos
+window.bulkActives = createActivesPicker({ search: '#bulk-dcb-search', options: '#bulk-dcb-options', table: '#bulk-actives-table', rows: '#bulk-actives-rows', empty: '#bulk-actives-empty' });
+$('#bulk-dcb-on').addEventListener('change', (e) => {
+  $('#bulk-dcb').classList.toggle('hidden', !e.target.checked);
+  if (!e.target.checked) return;
+  // O princípio ativo só vale (tarja, controle, ERP) em produto marcado como medicamento
+  const medicine = $('#bulk-form').elements.is_medicine;
+  if (!medicine.value) medicine.value = '1';
+  $('#bulk-dcb-search').focus();
 });
 
 // =================================================================== Tela DCB
