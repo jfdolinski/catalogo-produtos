@@ -187,8 +187,8 @@ O produto é localizado pelo código de barras (ou SKU). Antes de aplicar há um
 células vazias apagam valores. Limite: 20.000 linhas e 20 MB por arquivo. API: `POST /api/admin/import/preview`
 (multipart `file`) e `POST /api/admin/import/apply` (`{ rows, options }`).
 
-**Busca automática** — consulta em segundo plano Cosmos/Bluesoft (se houver token em ⚙ Parâmetros), Open Food Facts,
-Open Beauty Facts e Open Products Facts, ~1 item a cada 0,7 s. Preenche **só campos vazios** (e o nome provisório) e
+**Busca automática** — consulta em segundo plano Open Food Facts
+e Open Products Facts, ~1 item a cada 0,7 s. Preenche **só campos vazios** (e o nome provisório) e
 baixa a foto quando só há a imagem padrão; os itens **continuam pendentes** para revisão na fila (com aviso de
 "preenchido automaticamente"). Itens já consultados são pulados nas próximas execuções. API: `GET /api/admin/autofill`,
 `POST /api/admin/autofill/start` (`{ target, limit, skip_checked }`), `POST /api/admin/autofill/stop`.

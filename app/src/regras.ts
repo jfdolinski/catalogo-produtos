@@ -63,7 +63,6 @@ export interface Sugestao {
   category?: string;
   unit?: string;
   images?: string[];
-  skipped?: boolean;
   error?: string;
 }
 

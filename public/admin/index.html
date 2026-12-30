@@ -696,8 +696,8 @@
               <option value="">Todos</option>
             </select>
           </label>
-          <label class="check" title="As respostas ficam guardadas: reabrir o mesmo código não consulta de novo. A Cosmos só é consultada pelo botão, para poupar a franquia diária.">
-            <input type="checkbox" id="q-auto-lookup" checked> Buscar nas bases públicas ao abrir cada item (Cosmos só no botão)</label>
+          <label class="check" title="As respostas ficam guardadas: reabrir o mesmo código não consulta de novo.">
+            <input type="checkbox" id="q-auto-lookup" checked> Buscar nas bases públicas ao abrir cada item</label>
           <button type="button" id="q-start" class="primary">Iniciar fila</button>
           <span id="q-progress" class="muted"></span>
         </div>
@@ -915,8 +915,6 @@
             </label>
             <label>Limite <input id="auto-limit" type="number" min="1" max="5000" placeholder="todos" style="width:90px"></label>
             <label class="check"><input type="checkbox" id="auto-skip" checked> Pular itens já consultados</label>
-            <label class="check" title="Cada item consultado gasta 1 da franquia diária da Cosmos; ao estourar, a Cosmos é ignorada e o lote segue com as outras bases">
-              <input type="checkbox" id="auto-cosmos"> Incluir Cosmos (gasta a franquia diária)</label>
             <label class="check" title="Quando nenhuma base tiver foto, gera uma ilustração por IA a partir do produto identificado. Itens sem nome identificado são pulados.">
               <input type="checkbox" id="auto-ai"> Gerar imagem por IA quando não houver foto (cobrado pelo provedor)</label>
             <button type="button" id="auto-start" class="primary">Iniciar</button>
@@ -999,17 +997,6 @@
           <div class="param-input"><input id="prazo_imagens_dias" name="prazo_imagens_dias" type="number" min="0" max="3650" step="1" required> dias</div>
           <p class="muted small">Tempo máximo desde a última alteração das imagens (envio, exclusão ou reordenação) ou da confirmação de que continuam corretas.
             Use 0 para não ter prazo.</p>
-        </div>
-
-        <div class="param">
-          <label for="cosmos_token">Token da API Cosmos (Bluesoft) — opcional</label>
-          <div class="param-input">
-            <input id="cosmos_token" type="password" autocomplete="off" style="width:320px" placeholder="cole o token para configurar">
-            <button type="button" id="cosmos-remove" class="danger hidden">Remover</button>
-          </div>
-          <p class="muted small"><span id="cosmos-status"></span> Base brasileira com boa cobertura (inclusive medicamentos), usada na busca automática
-            junto com as bases públicas Open Food/Beauty/Products Facts. Crie uma conta em cosmos.bluesoft.com.br para obter o token.
-            O token fica guardado no servidor e não é exibido depois de salvo.</p>
         </div>
 
         <div class="param">

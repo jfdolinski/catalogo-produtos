@@ -4,7 +4,7 @@ Atualiza cadastros pelo celular Android, usando a câmera:
 
 1. Lê o código de barras (câmera ou digitado).
 2. Produto cadastrado: a câmera abre para as fotos. Depois, opcionalmente: conferir nome e marca, escolher a foto principal, apagar fotos, marcar como revisado.
-3. Produto não cadastrado: mostra o que as bases públicas sabem do código (as mesmas da fila de atualização; a Cosmos só pelo botão), o usuário confirma ou digita o nome, cadastra e segue para as fotos.
+3. Produto não cadastrado: mostra o que as bases públicas sabem do código (as mesmas da fila de atualização), o usuário confirma ou digita o nome, cadastra e segue para as fotos.
 
 React Native com Expo, a mesma base do app Flow. Usa as rotas do painel (`/api/admin/...`) com o token do aparelho, então vale o que o usuário pode fazer no painel (módulo **Atualização** ou **Produtos**).
 

@@ -91,8 +91,8 @@ try {
   ok('histórico da mesclagem', (await api('GET', `/api/admin/products/${p1.b.id}`)).b.merges.length === 1);
 
   // ---- Parâmetros
-  const setg = await api('PUT', '/api/admin/settings', { prazo_cadastro_dias: 90, cosmos_token: 'abc', imagem_padrao: 3 });
-  ok('grava parâmetros', setg.s === 200 && setg.b.prazo_cadastro_dias === 90 && setg.b.cosmos_token_set === true && !('cosmos_token' in setg.b), setg.b);
+  const setg = await api('PUT', '/api/admin/settings', { prazo_cadastro_dias: 90, cnpja_token: 'abc', imagem_padrao: 3 });
+  ok('grava parâmetros', setg.s === 200 && setg.b.prazo_cadastro_dias === 90 && setg.b.cnpja_token_set === true && !('cnpja_token' in setg.b), setg.b);
   const noImg2 = await fetch(`${base}/img/${D}`, { redirect: 'manual' });
   ok('parâmetro vale na hora (imagem padrão 3)', noImg2.headers.get('location') === '/padrao/3.png', noImg2.headers.get('location'));
 

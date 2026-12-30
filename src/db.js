@@ -170,7 +170,7 @@ export const SETTINGS_DEFAULTS = {
 for (const [k, v] of Object.entries(SETTINGS_DEFAULTS)) await db.run('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)', k, String(v));
 
 // Parâmetros de texto sensíveis (tokens de APIs externas): nunca são devolvidos pela API, só "configurado sim/não"
-export const SECRET_SETTINGS = ['cosmos_token', 'cnpja_token', 'ia_token'];
+export const SECRET_SETTINGS = ['cnpja_token', 'ia_token'];
 // Parâmetros de texto (provedor e modelo da geração de imagem por IA)
 export const TEXT_SETTINGS = { ia_provedor: '', ia_modelo: '' };
 

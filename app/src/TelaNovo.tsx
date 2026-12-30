@@ -13,7 +13,6 @@ const mensagem = (e: unknown) => (e instanceof ErroApi ? e.message : 'Algo deu e
  */
 export function TelaNovo({ api, codigo, aoCadastrar, aoVoltar }: { api: Api; codigo: string; aoCadastrar: (p: Produto) => void; aoVoltar: () => void }) {
   const [sugestoes, setSugestoes] = useState<Sugestao[] | null>(null);
-  const [cosmos, setCosmos] = useState<'nao' | 'pode' | 'buscando'>('nao');
   const [nome, setNome] = useState('');
   const [marca, setMarca] = useState('');
   const [categoria, setCategoria] = useState('');
@@ -27,25 +26,12 @@ export function TelaNovo({ api, codigo, aoCadastrar, aoVoltar }: { api: Api; cod
       .then((r) => {
         if (!vivo) return;
         setSugestoes(sugestoesUteis(r.results));
-        if (r.cosmos_available && r.results.some((x) => x.source === 'cosmos' && x.skipped)) setCosmos('pode');
       })
       .catch((e) => vivo && (setSugestoes([]), setErro(mensagem(e))));
     return () => {
       vivo = false;
     };
   }, [api, codigo]);
-
-  async function consultarCosmos() {
-    setCosmos('buscando');
-    try {
-      const r = await api.sugestoes(codigo, 'only');
-      setSugestoes((s) => sugestoesUteis([...r.results, ...(s ?? [])]));
-      setCosmos('nao');
-    } catch (e) {
-      setErro(mensagem(e));
-      setCosmos('pode');
-    }
-  }
 
   function usar(s: Sugestao) {
     setNome(s.name ?? '');
@@ -92,12 +78,6 @@ export function TelaNovo({ api, codigo, aoCadastrar, aoVoltar }: { api: Api; cod
         ) : (
           <Text style={estilos.ajuda}>Nenhuma base conhece este código. Digite o nome do produto abaixo.</Text>
         )}
-        {cosmos !== 'nao' ? (
-          <>
-            <Botao titulo="🔎 Consultar na Cosmos" variante="secundario" ocupado={cosmos === 'buscando'} onPress={() => void consultarCosmos()} />
-            <Text style={estilos.ajuda}>Usa 1 consulta da franquia diária; a resposta fica guardada.</Text>
-          </>
-        ) : null}
       </Cartao>
 
       <Cartao>

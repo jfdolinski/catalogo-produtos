@@ -1,12 +1,12 @@
 // Busca de dados de produto em bases externas pelo código de barras.
-// Cosmos (Bluesoft) exige token; as bases "Open ... Facts" são públicas.
+// As bases "Open ... Facts" são públicas e não exigem token.
 const UA = 'RepositorioProdutos/1.0 (catalogo de imagens de produtos)';
 const TIMEOUT_MS = 8000;
 
 async function getJson(url, headers = {}) {
   const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (r.status === 404) return null;
-  // Mensagem da própria API (ex.: Cosmos informa a franquia excedida), resumida
+  // Mensagem da própria API, resumida
   const detail = async () => {
     const t = (await r.text().catch(() => '')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
     try { const j = JSON.parse(t); return String(j.message || j.error || j.errors || '').slice(0, 400); } catch { return t.slice(0, 400); }
@@ -47,38 +47,10 @@ function openFacts(name, host) {
   };
 }
 
-function cosmos(token) {
-  return {
-    id: 'cosmos',
-    name: 'Cosmos (Bluesoft)',
-    async find(code) {
-      // https://cosmos.bluesoft.com.br/api — exige X-Cosmos-Token e User-Agent "Cosmos-API-Request"
-      const j = await getJson(`https://cosmos.bluesoft.com.br/api/gtins/${encodeURIComponent(code)}.json`, {
-        'X-Cosmos-Token': token, 'User-Agent': 'Cosmos-API-Request', 'Content-Type': 'application/json',
-      });
-      if (!j || !j.description) return null;
-      return {
-        name: clean(j.description),
-        brand: clean(j.brand?.name),
-        category: clean(j.gpc?.description),
-        description: '', // a Cosmos não tem descrição do produto (o texto do NCM é fiscal)
-        unit: '',
-        images: [j.thumbnail].filter(Boolean),
-      };
-    },
-  };
-}
-
-export function providers({ cosmosToken } = {}) {
-  const list = [];
-  if (cosmosToken) list.push(cosmos(cosmosToken));
-  list.push(
-    openFacts('Open Food Facts', 'world.openfoodfacts.org'),
-    openFacts('Open Beauty Facts', 'world.openbeautyfacts.org'),
-    openFacts('Open Products Facts', 'world.openproductsfacts.org'),
-  );
-  return list;
-}
+export const providers = () => [
+  openFacts('Open Food Facts', 'world.openfoodfacts.org'),
+  openFacts('Open Products Facts', 'world.openproductsfacts.org'),
+];
 
 // Consulta uma base: { source, source_name, ...dados } | { ..., not_found: true } | { ..., error, rateLimited?, unauthorized? }
 // (o cache das respostas fica no servidor, em lookup_cache)

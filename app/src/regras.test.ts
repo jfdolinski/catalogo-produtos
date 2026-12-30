@@ -36,7 +36,7 @@ test('sugestões das bases', () => {
   const r = sugestoesUteis([
     { source: 'a', source_name: 'A', name: 'Café 500g', brand: 'Bom' },
     { source: 'b', source_name: 'B', name: 'café  500g', brand: 'bom' },
-    { source: 'c', source_name: 'C', skipped: true },
+    { source: 'c', source_name: 'C', error: 'tempo esgotado' },
     { source: 'd', source_name: 'D', name: 'Outro' },
   ]);
   assert.deepEqual(r.map((x) => x.source), ['a', 'd']);

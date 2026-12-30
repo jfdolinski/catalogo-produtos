@@ -152,28 +152,15 @@ function renderQueueImages(p) {
   }));
 }
 
-// Bases públicas são consultadas (com cache no servidor); a Cosmos só aparece se já houver resposta
-// guardada para o código — senão vira um botão, porque cada consulta gasta a franquia diária.
+// Bases públicas, com cache no servidor
 async function lookupSuggestions(code) {
   const box = $('#q-suggest');
   box.innerHTML = `<p class="muted small">Buscando ${esc(code)} nas bases externas…</p>`;
   let r;
-  try { r = await api('GET', `/api/admin/lookup/${encodeURIComponent(code)}?cosmos=cache`); }
+  try { r = await api('GET', `/api/admin/lookup/${encodeURIComponent(code)}`); }
   catch (err) { box.innerHTML = `<p class="msg error">${esc(err.message)}</p>`; return; }
   if (queue.product?.barcodes.every((b) => b.code !== code)) return; // usuário já passou para outro item
   queue.lookup = { code, results: r.results };
-  renderSuggestions();
-}
-
-async function lookupCosmos(btn) {
-  const { code } = queue.lookup;
-  btn.disabled = true;
-  btn.textContent = 'Consultando a Cosmos…';
-  let r;
-  try { r = await api('GET', `/api/admin/lookup/${encodeURIComponent(code)}?cosmos=only`); }
-  catch (err) { setMsg('#q-msg', err.message, 'error'); btn.disabled = false; return; }
-  if (queue.lookup?.code !== code) return;
-  queue.lookup.results = [...r.results, ...queue.lookup.results.filter((x) => x.source !== 'cosmos')];
   renderSuggestions();
 }
 
@@ -181,8 +168,7 @@ function renderSuggestions() {
   const box = $('#q-suggest');
   const { results } = queue.lookup;
   const found = results.filter((x) => x.name);
-  const cosmosPending = results.find((x) => x.source === 'cosmos' && x.skipped);
-  const misses = results.filter((x) => !x.name && !x.skipped).map((x) => `${x.source_name}: ${x.error || 'não encontrado'}`);
+  const misses = results.filter((x) => !x.name).map((x) => `${x.source_name}: ${x.error || 'não encontrado'}`);
   const cached = (s) => (s.cached_at ? ` <span title="Resposta guardada; não consultou de novo">· salvo em ${fmtDay(s.cached_at)}</span>` : '');
   box.innerHTML = (found.length ? found.map((s, i) => `
     <div class="sugg">
@@ -196,10 +182,8 @@ function renderSuggestions() {
           ${s.images[0] ? `<button type="button" data-img="${i}">Usar foto</button>` : ''}
         </div>
       </div>
-    </div>`).join('') : `<p class="muted small">Nenhuma base ${cosmosPending ? 'pública' : 'externa'} conhece este código. Use a busca do Google ao lado do código.</p>`)
-    + (cosmosPending ? '<p><button type="button" id="q-cosmos">🔎 Consultar na Cosmos</button> <span class="muted small">usa 1 consulta da franquia diária; a resposta fica guardada</span></p>' : '')
+    </div>`).join('') : `<p class="muted small">Nenhuma base externa conhece este código. Use a busca do Google ao lado do código.</p>`)
     + (misses.length ? `<p class="muted small">${misses.map(esc).join(' · ')}</p>` : '');
-  $('#q-cosmos')?.addEventListener('click', (e) => lookupCosmos(e.currentTarget));
   box.querySelectorAll('[data-use]').forEach((b) => b.addEventListener('click', () => {
     const s = found[b.dataset.use];
     for (const f of ['name', 'brand', 'category', 'unit', 'description']) if (s[f]) qForm.elements[f].value = s[f];
@@ -482,13 +466,10 @@ async function loadAutofill() {
 }
 
 function renderAutofill(s) {
-  upd.cosmosSet = s.cosmos_token_set ?? upd.cosmosSet;
-  $('#auto-sources').innerHTML = `${upd.cosmosSet ? 'Cosmos (Bluesoft) — opcional, marque abaixo' : '<span class="muted">Cosmos (sem token — configure em ⚙ Parâmetros)</span>'}, Open Food Facts, Open Beauty Facts, Open Products Facts. As respostas ficam guardadas por código.`;
+  $('#auto-sources').textContent = 'Open Food Facts e Open Products Facts. As respostas ficam guardadas por código.';
   $('#auto-start').classList.toggle('hidden', s.running);
   $('#auto-stop').classList.toggle('hidden', !s.running);
   ['#auto-target', '#auto-limit', '#auto-skip'].forEach((sel) => { $(sel).disabled = s.running; });
-  $('#auto-cosmos').disabled = s.running || !upd.cosmosSet;
-  if (!upd.cosmosSet) $('#auto-cosmos').checked = false;
   $('#auto-ai').disabled = s.running || !s.ai_ready;
   if (!s.ai_ready) $('#auto-ai').checked = false;
   $('#auto-ai').parentElement.title = s.ai_ready ? 'Quando nenhuma base tiver foto, gera uma ilustração por IA a partir do produto identificado. Itens sem nome identificado são pulados.'
@@ -498,7 +479,7 @@ function renderAutofill(s) {
   $('#auto-status').innerHTML = `
     <div class="progress"><span style="width:${pct}%"></span></div>
     <div class="auto-counts">
-      <span><b>${fmtN(s.done)}</b> de ${fmtN(s.total)} (${TARGET_LABELS[s.target] || s.target}${s.use_cosmos ? ', com Cosmos' : ''}${s.use_ai ? ', com IA' : ''})</span>
+      <span><b>${fmtN(s.done)}</b> de ${fmtN(s.total)} (${TARGET_LABELS[s.target] || s.target}${s.use_ai ? ', com IA' : ''})</span>
       <span>Encontrados: <b>${fmtN(s.found)}</b></span>
       <span>Preenchidos: <b>${fmtN(s.applied)}</b></span>
       <span>Não encontrados: <b>${fmtN(s.not_found)}</b></span>
@@ -523,7 +504,6 @@ $('#auto-start').addEventListener('click', async () => {
       target: $('#auto-target').value,
       limit: Number($('#auto-limit').value) || undefined,
       skip_checked: $('#auto-skip').checked,
-      use_cosmos: $('#auto-cosmos').checked,
       use_ai: $('#auto-ai').checked,
     });
     renderAutofill(s);

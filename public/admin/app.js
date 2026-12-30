@@ -904,7 +904,6 @@ $('#open-settings').addEventListener('click', async () => {
   $('#ia-default-models').textContent = Object.values(s.ia_provedores || {}).map((p) => `${p.name}: ${p.defaultModel}`).join(' · ');
   renderIaStatus(s.ia_token_set);
   settingsForm.dataset.exigir = String(s.exigir_chave);
-  renderCosmosStatus(s.cosmos_token_set);
   renderCnpjaStatus(s.cnpja_token_set);
   $('#default-images').innerHTML = Array.from({ length: 10 }, (_, i) => i + 1).map((n) => `
     <label class="default-image"><input type="radio" name="imagem_padrao" value="${n}" ${s.imagem_padrao === n ? 'checked' : ''}>
@@ -928,10 +927,8 @@ settingsForm.addEventListener('submit', async (e) => {
   for (const el of settingsForm.querySelectorAll('input[type=number][name]')) body[el.name] = Number(el.value);
   body.exigir_chave = $('#exigir_chave').checked ? 1 : 0;
   body.imagem_padrao = Number(settingsForm.elements.imagem_padrao.value);
-  const token = $('#cosmos_token').value.trim();
-  if (token) body.cosmos_token = token; // vazio = mantém o atual
   const cnpjaToken = $('#cnpja_token').value.trim();
-  if (cnpjaToken) body.cnpja_token = cnpjaToken;
+  if (cnpjaToken) body.cnpja_token = cnpjaToken; // vazio = mantém o atual
   body.ia_provedor = $('#ia_provedor').value;
   body.ia_modelo = $('#ia_modelo').value.trim();
   const iaToken = $('#ia_token').value.trim();
@@ -939,22 +936,15 @@ settingsForm.addEventListener('submit', async (e) => {
   if (body.exigir_chave && settingsForm.dataset.exigir !== '1' && !confirm('Com a chave obrigatória, sistemas que consultam a API sem a chave de uma empresa ativa deixam de receber os dados. Confirmar?')) return;
   try {
     const s = await api('PUT', '/api/admin/settings', body);
-    $('#cosmos_token').value = '';
     $('#cnpja_token').value = '';
     $('#ia_token').value = '';
     renderIaStatus(s.ia_token_set);
     settingsForm.dataset.exigir = String(s.exigir_chave);
-    renderCosmosStatus(s.cosmos_token_set);
     renderCnpjaStatus(s.cnpja_token_set);
     settingsMsg('Parâmetros salvos.');
     loadList();
   } catch (err) { settingsMsg(err.message, 'error'); }
 });
-
-function renderCosmosStatus(isSet) {
-  $('#cosmos-status').textContent = isSet ? '✔ Token configurado (cole outro para trocar).' : 'Nenhum token configurado.';
-  $('#cosmos-remove').classList.toggle('hidden', !isSet);
-}
 
 function renderIaStatus(isSet) {
   $('#ia-status').textContent = isSet ? '✔ Chave configurada.' : 'Nenhuma chave configurada.';
@@ -977,13 +967,6 @@ $('#cnpja-remove').addEventListener('click', async () => {
   if (!confirm('Remover o token do CNPJá?')) return;
   const s = await api('PUT', '/api/admin/settings', { cnpja_token: '' });
   renderCnpjaStatus(s.cnpja_token_set);
-  settingsMsg('Token removido.');
-});
-
-$('#cosmos-remove').addEventListener('click', async () => {
-  if (!confirm('Remover o token da Cosmos?')) return;
-  const s = await api('PUT', '/api/admin/settings', { cosmos_token: '' });
-  renderCosmosStatus(s.cosmos_token_set);
   settingsMsg('Token removido.');
 });
 

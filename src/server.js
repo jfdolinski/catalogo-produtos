@@ -1305,7 +1305,6 @@ admin.delete('/images/:id', async (req, res) => {
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const lookupOpts = () => ({ cosmosToken: getSecret('cosmos_token') });
 const hasRealImage = async id => !!(await db.prepare('SELECT 1 FROM images WHERE product_id = ? AND is_placeholder = 0 AND is_ai = 0').get(id));
 
 // Fotos reais na frente das ilustrações de IA (mantendo a ordem entre elas)
@@ -1403,7 +1402,7 @@ async function aiProductData(productId, given = {}) {
   if (!data.name) {
     const codes = (await db.prepare('SELECT code FROM barcodes WHERE product_id = ? ORDER BY id').all(productId)).map((r) => r.code).filter((c) => /^\d{8,14}$/.test(c));
     for (const code of codes) {
-      const { result } = await lookupFirstCached(code, { useCosmos: false, skip: new Set() });
+      const { result } = await lookupFirstCached(code);
       if (result) {
         for (const f of ['name', 'brand', 'unit', 'category']) if (!data[f] && result[f]) data[f] = result[f];
         data.source = result.source_name;
@@ -1480,21 +1479,12 @@ async function lookupProvider(code, provider) {
   return r;
 }
 
-// cosmos: 'live' (consulta), 'cache' (só se já guardada; senão devolve skipped), 'off' (ignora), 'only' (só a Cosmos)
-async function lookupCodes(code, cosmos = 'cache') {
-  const list = providers(cosmos === 'off' ? {} : lookupOpts()).filter((p) => (cosmos === 'only' ? p.id === 'cosmos' : true));
-  return Promise.all(list.map(async p => {
-    if (p.id === 'cosmos' && cosmos === 'cache') {
-      return (await cachedResult(code, p)) || { source: p.id, source_name: p.name, skipped: true };
-    }
-    return await lookupProvider(code, p);
-  }));
-}
+const lookupCodes = (code) => Promise.all(providers().map((p) => lookupProvider(code, p)));
 
 // Em sequência, para no primeiro achado (lote). skip: bases recusadas nesta execução
-async function lookupFirstCached(code, { useCosmos, skip }) {
+async function lookupFirstCached(code, skip = new Set()) {
   const errors = [];
-  for (const p of providers(useCosmos ? lookupOpts() : {})) {
+  for (const p of providers()) {
     if (skip.has(p.id)) continue;
     const r = await lookupProvider(code, p);
     if (r.error) errors.push(r);
@@ -1503,13 +1493,12 @@ async function lookupFirstCached(code, { useCosmos, skip }) {
   return { result: null, errors };
 }
 
-// Busca o código nas bases externas. ?cosmos=cache (padrão: Cosmos só se já consultada), live, only, off (ou 0)
+// Busca o código nas bases externas
 admin.get('/lookup/:code', async (req, res, next) => {
   try {
     const code = req.params.code.trim();
     if (!/^\d{8,14}$/.test(code)) throw new HttpError(400, 'Informe um código de barras numérico (8 a 14 dígitos)');
-    const mode = req.query.cosmos === '0' ? 'off' : ['live', 'cache', 'off', 'only'].includes(req.query.cosmos) ? req.query.cosmos : 'cache';
-    res.json({ code, cosmos_available: !!getSecret('cosmos_token'), results: await lookupCodes(code, mode) });
+    res.json({ code, results: await lookupCodes(code) });
   } catch (e) { next(e); }
 });
 
@@ -1729,20 +1718,20 @@ async function logAutofill(id, source, fields) {
     .run(id, source, JSON.stringify(fields));
 }
 
-async function runAutofill(ids, { useCosmos, useAi }) {
+async function runAutofill(ids, { useAi }) {
   const skip = new Set();
   let aiOn = useAi;
-  const totalProviders = useCosmos ? 4 : 3;
+  const totalProviders = providers().length;
   for (const id of ids) {
     if (autofill.stopRequested) { autofill.message = 'Interrompido a pedido'; break; }
-    if (skip.size >= totalProviders) { autofill.message = 'Todas as bases recusaram (limite ou token); tente mais tarde'; break; }
+    if (skip.size >= totalProviders) { autofill.message = 'Todas as bases recusaram a consulta; tente mais tarde'; break; }
     const p = await db.prepare('SELECT * FROM products WHERE id = ?').get(id);
     if (!p) { autofill.done++; continue; }
     const codes = (await db.prepare('SELECT code FROM barcodes WHERE product_id = ? ORDER BY id').all(id)).map((r) => r.code).filter((c) => /^\d{8,14}$/.test(c));
     let found = null;
     let hadError = false;
     for (const code of codes) {
-      const { result, errors } = await lookupFirstCached(code, { useCosmos, skip });
+      const { result, errors } = await lookupFirstCached(code, skip);
       for (const e of errors) {
         hadError = true;
         if (e.rateLimited || e.unauthorized) { skip.add(e.source); autofill.message = `${e.source}: ${e.error} (base ignorada nesta execução)`; }
@@ -1794,7 +1783,7 @@ async function runAutofill(ids, { useCosmos, useAi }) {
   if (!autofill.message) autofill.message = 'Concluído';
 }
 
-admin.get('/autofill', (_req, res) => res.json({ ...autofillStatus(), cosmos_token_set: !!getSecret('cosmos_token'), ai_ready: aiReady() }));
+admin.get('/autofill', (_req, res) => res.json({ ...autofillStatus(), ai_ready: aiReady() }));
 
 admin.post('/autofill/start', async (req, res) => {
   if (autofill.running) throw new HttpError(409, 'Já existe uma busca automática em andamento');
@@ -1811,13 +1800,10 @@ admin.post('/autofill/start', async (req, res) => {
     running: true, stopRequested: false, target, total: ids.length, done: 0, found: 0, applied: 0,
     not_found: 0, errors: 0, ai_generated: 0, ai_errors: 0, started_at: new Date().toISOString(), finished_at: null, message: '', last: [],
   });
-  // Cosmos só com opt-in explícito: o plano gratuito tem franquia diária pequena
-  const useCosmos = req.body.use_cosmos === true && !!getSecret('cosmos_token');
-  autofill.use_cosmos = useCosmos;
-  // IA também só com opt-in: cada imagem gerada é cobrada pelo provedor
+  // IA só com opt-in: cada imagem gerada é cobrada pelo provedor
   const useAi = req.body.use_ai === true && aiReady();
   autofill.use_ai = useAi;
-  runAutofill(ids, { useCosmos, useAi }).catch((e) => {
+  runAutofill(ids, { useAi }).catch((e) => {
     autofill.running = false;
     autofill.message = `Erro: ${e.message}`;
     console.error(e);

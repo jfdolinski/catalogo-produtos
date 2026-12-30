@@ -59,13 +59,13 @@ if (token) {
   ok('tela de Atualização publicada', r.ok && (await r.text()).includes('Fila de atualização'));
   r = await fetch(`${base}/api/admin/settings`, { headers: H });
   const s = await r.json();
-  ok('parâmetros com token Cosmos oculto', r.ok && 'cosmos_token_set' in s && !('cosmos_token' in s), `cosmos configurado: ${s.cosmos_token_set}`);
+  ok('parâmetros com chave de IA oculta', r.ok && 'ia_token_set' in s && !('ia_token' in s), `IA configurada: ${s.ia_token_set}`);
   r = await fetch(`${base}/api/admin/product-ids?pending=1&order=requests`, { headers: H });
   ok('fila (ids de pendentes)', r.ok, `${(await r.json()).ids?.length} itens`);
   r = await fetch(`${base}/api/admin/autofill`, { headers: H });
   const af = await r.json();
   ok('busca automática disponível', r.ok && 'running' in af, af.running ? 'em andamento' : 'parada');
-  r = await fetch(`${base}/api/admin/lookup/7891000315507?cosmos=0`, { headers: H }); // não gasta a franquia da Cosmos
+  r = await fetch(`${base}/api/admin/lookup/7891000315507`, { headers: H });
   const lk = await r.json();
   ok('busca externa a partir da VPS', r.ok && lk.results?.some((x) => x.name), lk.results?.map((x) => `${x.source}: ${x.name || x.error || 'nada'}`).join(' | '));
   const fd = new FormData();

@@ -188,8 +188,7 @@ export function clienteDa(sessao: Sessao, aoExpirar: () => void) {
       return chamar<{ ids: number[] }>(`/product-ids?${p}`);
     },
     porCodigo: (codigo: string) => chamar<{ found: boolean; code: string; product?: Produto }>(`/code/${encodeURIComponent(codigo)}`),
-    sugestoes: (codigo: string, cosmos: 'cache' | 'only' = 'cache') =>
-      chamar<{ cosmos_available: boolean; results: Sugestao[] }>(`/lookup/${encodeURIComponent(codigo)}?cosmos=${cosmos}`),
+    sugestoes: (codigo: string) => chamar<{ results: Sugestao[] }>(`/lookup/${encodeURIComponent(codigo)}`),
     cadastrar: (dados: { name: string; brand: string; category: string }, codigo: string) =>
       chamar<Produto>('/products', { metodo: 'POST', corpo: { ...dados, barcodes: [codigo] } }),
     salvar: (id: number, dados: { name: string; brand: string; category: string }) => chamar<Produto>(`/products/${id}`, { metodo: 'PUT', corpo: dados }),

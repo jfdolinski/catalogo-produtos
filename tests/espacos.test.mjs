@@ -60,9 +60,9 @@ try {
   ok('senha com espaços continua valendo', login.status === 200, login.status);
   const wrong = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: 'fulano', password: 'senha com espacos' }) });
   ok('senha sem os espaços é recusada', wrong.status === 401, wrong.status);
-  await api('PUT', '/api/admin/settings', { cosmos_token: '  abc  def  ' });
+  await api('PUT', '/api/admin/settings', { cnpja_token: '  abc  def  ' });
   // A rota de parâmetros já tirava as pontas; o que o tratamento não pode é mexer no meio do token
-  const savedToken = (await st.sql("SELECT value FROM settings WHERE key = 'cosmos_token'"))[0]?.value;
+  const savedToken = (await st.sql("SELECT value FROM settings WHERE key = 'cnpja_token'"))[0]?.value;
   ok('token mantém o miolo como veio', savedToken === 'abc  def', savedToken);
 
   // Planilha CSV e XLSX
